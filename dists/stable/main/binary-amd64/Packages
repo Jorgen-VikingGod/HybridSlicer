@@ -1,0 +1,265 @@
+Package: hybrid-slice-craft
+Architecture: amd64
+Version: 0.29.0
+Priority: optional
+Section: oldlibs
+Maintainer: Jürgen Könnemann
+Depends: hybridslicecraft (>= 0.29.0)
+Filename: pool/main/hybrid-slice-craft_0.29.0_amd64.deb
+Size: 840
+MD5sum: 4b2b663ac5c301b1a3361136a9028012
+SHA1: a8684a67852d6f207ace738305b0d67d5ee65124
+SHA256: f5af58e53d43a5742a9ed3f56f12e9aa79b07833b2285acc343c1d2affe34329
+SHA512: e9c0edc2134fc53a96ebf5ffc1e0733d9a80379ab4423bc6d06cf0ddcab5e2fde9f619847e2e01c33279cf05e66f85841ba41ffc6e0c65096e559eefd49dc1b1
+Homepage: https://github.com/Jorgen-VikingGod/HybridSliceCraft
+Description: transitional package for hybridslicecraft
+ HybridSliceCraft's package is now called hybridslicecraft. This package
+ moves an installation over to it, and can be removed afterwards.
+
+Package: hybrid-slice-craft
+Architecture: amd64
+Version: 0.30.0
+Priority: optional
+Section: oldlibs
+Maintainer: Jürgen Könnemann
+Depends: hybridslicer (>= 0.30.0)
+Filename: pool/main/hybrid-slice-craft_0.30.0_amd64.deb
+Size: 844
+MD5sum: 374f01912cbb844049fd7616730fe31b
+SHA1: aae6e48a2a9fb24e7b1e47382f0d8db0be573bf9
+SHA256: aab12a869935b1384dd443065976dbc47ae27302422538c14e81677f7580516f
+SHA512: bf638c4b347fe25b0b011dd0a062586e8b4182f03d3b8ee84294c9a453321b8da29d3aa03c4bf0d38dfec3b6320800b762526050ed50ed3d038cdb09980391e8
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: transitional package for hybridslicer
+ HybridSliceCraft is now called HybridSlicer, and its package hybridslicer.
+ This package moves an installation over to it, and can be removed
+ afterwards.
+
+Package: hybrid-slice-craft
+Architecture: amd64
+Version: 0.30.1
+Priority: optional
+Section: oldlibs
+Maintainer: Jürgen Könnemann
+Depends: hybridslicer (>= 0.30.1)
+Filename: pool/main/hybrid-slice-craft_0.30.1_amd64.deb
+Size: 844
+MD5sum: 0b4066a80d5ff363061be8230626a23e
+SHA1: cfff5cc917c25e8c07a99adbbd38ab26f753074d
+SHA256: b8156830ed615d99e3c378e6db4d257bbd9b402e4c49817711be14ae9fc6564c
+SHA512: 09f804b662eb79ec10d2f0c022ca60631442f7fb67e070fc52fd0ca607ce6e15d94d57cec3763822c64e4f21976e4bac09d5fb1444bac8234c0b7dc548abf74a
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: transitional package for hybridslicer
+ HybridSliceCraft is now called HybridSlicer, and its package hybridslicer.
+ This package moves an installation over to it, and can be removed
+ afterwards.
+
+Package: hybrid-slice-craft
+Architecture: amd64
+Version: 0.30.2
+Priority: optional
+Section: oldlibs
+Maintainer: Jürgen Könnemann
+Depends: hybridslicer (>= 0.30.2)
+Filename: pool/main/hybrid-slice-craft_0.30.2_amd64.deb
+Size: 844
+MD5sum: d3769a0f936a582261ed0a396bb7b044
+SHA1: b654014becbdf5a28094686309497d4765757f16
+SHA256: 79ca932617c5a7db52a8fba390542fd96c61c7665f796b43149e5cd8fb49a6c3
+SHA512: aca5838c236b36e79b9ca89a7b0e7ffd31746593fc76d3c498468c6b0074345e918bcb65b92587ac60cd326fb4ce62807d5e21c105eb0586e11b941fccf5e03f
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: transitional package for hybridslicer
+ HybridSliceCraft is now called HybridSlicer, and its package hybridslicer.
+ This package moves an installation over to it, and can be removed
+ afterwards.
+
+Package: hybrid-slice-craft
+Architecture: amd64
+Version: 0.31.0
+Priority: optional
+Section: oldlibs
+Maintainer: Jürgen Könnemann
+Depends: hybridslicer (>= 0.31.0)
+Filename: pool/main/hybrid-slice-craft_0.31.0_amd64.deb
+Size: 844
+MD5sum: 57ce5f67ca2a6045c49f0ef2e6c9b8b9
+SHA1: 2634867bb1fd8c0c45b9e77a01a321cf5f07a839
+SHA256: dead7827e54638cc5cbdf0953373fdee49321ce19dceab1f491b0e6e3e7ad223
+SHA512: 510242dd4452ce43f29533c2ecfc8f36801b03c3ac22f3c386588255fac0ed30081e6f1345a2c68c0fb9cd7d00a29e92746b41b77d2c19bd56dd66d65943f376
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: transitional package for hybridslicer
+ HybridSliceCraft is now called HybridSlicer, and its package hybridslicer.
+ This package moves an installation over to it, and can be removed
+ afterwards.
+
+Package: hybridslicecraft
+Architecture: amd64
+Version: 0.29.0
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 67636
+Depends: libxkbcommon0, libwayland-client0, libvulkan1 | libgl1
+Breaks: hybrid-slice-craft (<< 0.29.0~)
+Replaces: hybrid-slice-craft (<< 0.29.0~)
+Filename: pool/main/hybridslicecraft_0.29.0_amd64.deb
+Size: 16184188
+MD5sum: a3854565d45eb1074fe526cce837b7db
+SHA1: 4a374c748d8488b008dfaa99bf96fa13e469e7c3
+SHA256: a1471d237cde42a89c9843c663e3aabec26237e5912578de9d4f1bc97735ef91
+SHA512: 3c8e3de0653711c46d99b475834060db3677a22f3c7b4f3a0bb986c662e953a7c9ae5e9346d2375ea4a0331f3cdca17c864b18b9b7ff829d9a45a6969c31c4c0
+Homepage: https://github.com/Jorgen-VikingGod/HybridSliceCraft
+Description: Hybrid slicer for filament (FDM) and resin (MSLA) 3D printers
+ (none)
+
+Package: hybridslicecraft
+Architecture: amd64
+Version: 0.30.0
+Priority: optional
+Section: oldlibs
+Maintainer: Jürgen Könnemann
+Depends: hybridslicer (>= 0.30.0)
+Filename: pool/main/hybridslicecraft_0.30.0_amd64.deb
+Size: 840
+MD5sum: 13ce65ff7857f681938c2de28962faec
+SHA1: 4f64521374860cffc912febf06afe54d1582f92e
+SHA256: 07ae5736dab5b4d7f2def5f38e074e336cf2692510729f091c1b42d97073fd83
+SHA512: 3a7d2c629da4e32da61f4f5997537f646f02a76fead3eebef2b357a574843009a81ba661f8e3846377b537709477cf4887ef648ee736cbd434085b6e58e204bb
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: transitional package for hybridslicer
+ HybridSliceCraft is now called HybridSlicer, and its package hybridslicer.
+ This package moves an installation over to it, and can be removed
+ afterwards.
+
+Package: hybridslicecraft
+Architecture: amd64
+Version: 0.30.1
+Priority: optional
+Section: oldlibs
+Maintainer: Jürgen Könnemann
+Depends: hybridslicer (>= 0.30.1)
+Filename: pool/main/hybridslicecraft_0.30.1_amd64.deb
+Size: 840
+MD5sum: 908d5bbebdf1d3ec022b6ba00b475515
+SHA1: 5e9d8f9013c2a5a4ae4e362809e2297ee4ba9aaa
+SHA256: 8de08d00a4c5a65f2e511d3a2345139315e46c01b19d5f1c664f18cf9810351f
+SHA512: 75d5a714c4670fba17e9b208f5044200106e4eac47768bd372e94481b8d4a543346c86a350c8a894f09002a2a18e9555d81db0ed363ff8ccb66e86f75ea7bad6
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: transitional package for hybridslicer
+ HybridSliceCraft is now called HybridSlicer, and its package hybridslicer.
+ This package moves an installation over to it, and can be removed
+ afterwards.
+
+Package: hybridslicecraft
+Architecture: amd64
+Version: 0.30.2
+Priority: optional
+Section: oldlibs
+Maintainer: Jürgen Könnemann
+Depends: hybridslicer (>= 0.30.2)
+Filename: pool/main/hybridslicecraft_0.30.2_amd64.deb
+Size: 840
+MD5sum: 8441d5fa0886f3f03a216271c4d9bc8f
+SHA1: 5174d6e750899541533f92eeae37916f37369680
+SHA256: c9f618c350bdbf4e6cfa1a47066126b83efcfb53516ece3dafaf731b47fd5bda
+SHA512: 5d3d00385644e0ae51cdb3bc796d07c8a5b44e6275a73be502b3af0e2f5b41b760262a6da3f254636154bdcba248be6e7e3043237daebfea8f40290ba52da209
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: transitional package for hybridslicer
+ HybridSliceCraft is now called HybridSlicer, and its package hybridslicer.
+ This package moves an installation over to it, and can be removed
+ afterwards.
+
+Package: hybridslicecraft
+Architecture: amd64
+Version: 0.31.0
+Priority: optional
+Section: oldlibs
+Maintainer: Jürgen Könnemann
+Depends: hybridslicer (>= 0.31.0)
+Filename: pool/main/hybridslicecraft_0.31.0_amd64.deb
+Size: 840
+MD5sum: a11551dfa13ad957cbea853af2d3ef40
+SHA1: 4c496e113c999a0c463a40f162d4a64d73f00634
+SHA256: 21172fe6d7267262e10c04ce7258da9128bb17d33a38092023e9e137a4143ace
+SHA512: 8a765d0aa4bee97b6053c8562e5953260ac0f5972de4c6b5d3e1b8e2ef3f42a20d4e7e7298e25ee4eb3d2c863cd83bfd43a485adca05e936e6ae2ca273f2322b
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: transitional package for hybridslicer
+ HybridSliceCraft is now called HybridSlicer, and its package hybridslicer.
+ This package moves an installation over to it, and can be removed
+ afterwards.
+
+Package: hybridslicer
+Architecture: amd64
+Version: 0.30.0
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 67813
+Depends: libxkbcommon0, libwayland-client0, libvulkan1 | libgl1
+Breaks: hybridslicecraft (<< 0.30.0~), hybrid-slice-craft (<< 0.30.0~)
+Replaces: hybridslicecraft (<< 0.30.0~), hybrid-slice-craft (<< 0.30.0~)
+Filename: pool/main/hybridslicer_0.30.0_amd64.deb
+Size: 16202368
+MD5sum: 38d30c1db6b355692b08de305fce7232
+SHA1: ecb8389fbafcb28c1eb118b26624dea1e818f6d1
+SHA256: cdc0c56c5f60fc529fb6afa96eba34d5b009aadc7949d4396e2937b1e7e93ef7
+SHA512: fd5996a278c0ce5e1350e55640385d648dd1d55f6b346d960ce0ae3aacb5ddf5dfa556e3ba249aa12734183a1c2f24f4415090d233507341eac8c52d40691f77
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: Hybrid slicer for filament (FDM) and resin (MSLA) 3D printers
+ (none)
+
+Package: hybridslicer
+Architecture: amd64
+Version: 0.30.1
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 67816
+Depends: libxkbcommon0, libwayland-client0, libvulkan1 | libgl1
+Breaks: hybridslicecraft (<< 0.30.0~), hybrid-slice-craft (<< 0.30.0~)
+Replaces: hybridslicecraft (<< 0.30.0~), hybrid-slice-craft (<< 0.30.0~)
+Filename: pool/main/hybridslicer_0.30.1_amd64.deb
+Size: 16201600
+MD5sum: 0b2a5ca28cb9b6b7e87d414104a36b47
+SHA1: aecf454420446bfdc1939ab95e98cce1804c5e75
+SHA256: 90f6932c43db03051874ced92a5b29b5cc974d7310afdb6aefb6d3b71690c0fb
+SHA512: d0fe13d2c857ef0a8247f3dd7f4bb521bcd8a7cf19e74565c1ca6b0c4e1a8ac97316b7dfddf6f51788a35ba1af392f708d43696fdf7f6fcae0491fbd734924da
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: Hybrid slicer for filament (FDM) and resin (MSLA) 3D printers
+ (none)
+
+Package: hybridslicer
+Architecture: amd64
+Version: 0.30.2
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 70338
+Depends: libxkbcommon0, libwayland-client0, libvulkan1 | libgl1
+Breaks: hybridslicecraft (<< 0.30.0~), hybrid-slice-craft (<< 0.30.0~)
+Replaces: hybridslicecraft (<< 0.30.0~), hybrid-slice-craft (<< 0.30.0~)
+Filename: pool/main/hybridslicer_0.30.2_amd64.deb
+Size: 16822256
+MD5sum: ef8a2a2433361e717cf9e7d30f03f842
+SHA1: eae6d449370f28fa6d827e9d4dfb608ec4e2cc1a
+SHA256: b054a8868b90725ffd182cc7e14706b7a1c72df4c9bc9e73824978647596ce0d
+SHA512: 8487389653523392d567c1f27e89ee6ad3d51218cd9de5d4dedabc50f3f8e710600261ae85daea8958a31fcb196f840fdb5b47a4ff96aa4e21ed2850710f12d4
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: Hybrid slicer for filament (FDM) and resin (MSLA) 3D printers
+ (none)
+
+Package: hybridslicer
+Architecture: amd64
+Version: 0.31.0
+Priority: optional
+Maintainer: Jürgen Könnemann
+Installed-Size: 71475
+Depends: libxkbcommon0, libwayland-client0, libvulkan1 | libgl1
+Breaks: hybridslicecraft (<< 0.30.0~), hybrid-slice-craft (<< 0.30.0~)
+Replaces: hybridslicecraft (<< 0.30.0~), hybrid-slice-craft (<< 0.30.0~)
+Filename: pool/main/hybridslicer_0.31.0_amd64.deb
+Size: 17176940
+MD5sum: f78b6385c65139ddee3cdfd6483ac74b
+SHA1: c385a71ae4868ba89680480752b7a906a155a222
+SHA256: 87fb8b0d08e88b2f398c5b16949bbba5c787431920b80a68216fd050d64de089
+SHA512: ee5f45a447013a112e372bf98142ed6dfee31db47a6651fd288532d0e5863051b06ad04e3c849907b4dc5d8687c9059be60f05dbca10fa2460959cd5c151f67d
+Homepage: https://github.com/Jorgen-VikingGod/HybridSlicer
+Description: Hybrid slicer for filament (FDM) and resin (MSLA) 3D printers
+ (none)
+
