@@ -406,6 +406,18 @@ pub fn find_points(mesh: &Mesh, p: &ResinProcess) -> Vec<Target> {
     find_points_with(mesh, p, &[])
 }
 
+/// The settings that decide how many automatic supports a model gets and
+/// where. Supports placed with other values here no longer match the settings.
+pub fn placement_key(p: &ResinProcess) -> [f32; 6] {
+    [p.support_angle, p.support_spacing, p.support_coverage, p.support_flat_extra, p.island_ring_count as f32, p.island_ring_radius]
+}
+
+/// New automatic tips without those closer than `gap` to a support the person
+/// kept (placed by hand, or given its own sizes): that spot is held already.
+pub fn clear_of_kept(new: Vec<Target>, kept: &[Vec3], gap: f32) -> Vec<Target> {
+    new.into_iter().filter(|t| kept.iter().all(|k| k.distance(t.pos) >= gap)).collect()
+}
+
 /// Like `find_points`, keeping every tip off the triangles marked in
 /// `blocked` (one flag per triangle; empty for none): areas the person
 /// painted, such as a face, where no support may touch.
@@ -832,12 +844,14 @@ fn down_edge_points(mesh: &Mesh, bvh: &Bvh, cos_limit: f32, knife_step: f32, rim
             continue;
         }
         let mid_n = (n1 + n2).normalize_or_zero();
+        // Sharp, the faces meeting at more than 60 degrees, and the ridge
+        // itself facing down within the support angle. Where the faces need
+        // support too, the ridge is still where the part first hangs in the air,
+        // so it is held all along rather than only as far apart as the faces.
+        let knife = n1.dot(n2) <= 0.5 && -mid_n.z > cos_limit;
         let kind = match (needs(n1), needs(n2)) {
-            (true, true) => continue,
-            // Sharp, the faces meeting at more than 60 degrees, and the ridge
-            // itself facing down within the support angle.
-            (false, false) if n1.dot(n2) <= 0.5 && -mid_n.z > cos_limit => DownEdge::Knife,
-            (false, false) => continue,
+            (true, true) | (false, false) if knife => DownEdge::Knife,
+            (true, true) | (false, false) => continue,
             (true, false) => DownEdge::Rim(f1),
             (false, true) => DownEdge::Rim(f2),
         };
@@ -1776,6 +1790,55 @@ mod tests {
         assert!(r.volume() > build_raft(&feet(), 2.5, &Vec::new(), &solid()).volume());
     }
 
+    /// The share of a slab's underside, sampled every millimetre, that has a tip within 3 mm.
+    fn underside_held(slab: &Mesh, tips: &[Target]) -> f32 {
+        let mut held = 0;
+        let mut all = 0;
+        for i in 0..slab.t.len() {
+            if slab.tri_normal(i).z > -0.5 {
+                continue;
+            }
+            let [a, b, c] = slab.tri(i);
+            for u in 0..40 {
+                for v in 0..40 - u {
+                    let q = a + (b - a) * ((u as f32 + 0.3) / 40.0) + (c - a) * ((v as f32 + 0.3) / 40.0);
+                    all += 1;
+                    if tips.iter().any(|t| t.pos.distance(q) < 3.0) {
+                        held += 1;
+                    }
+                }
+            }
+        }
+        held as f32 / all as f32
+    }
+
+    #[test]
+    fn medium_supports_an_underside_sloping_at_45_degrees() {
+        use crate::profiles::SupportPreset;
+        // A figure leaning over has broad undersides at about this slope, and
+        // they pull on the film like any other.
+        let slab = make_box(Vec3::new(40.0, 40.0, 6.0)).transformed(&(Mat4::from_translation(Vec3::new(60.0, 60.0, 40.0)) * Mat4::from_rotation_x(45f32.to_radians()) * Mat4::from_translation(Vec3::new(-20.0, -20.0, -3.0))));
+        let mut p = proc();
+        SupportPreset::Medium.apply(&mut p);
+        let now = underside_held(&slab, &find_points(&slab, &p));
+        // Slopes close to the support angle get their tips further apart than
+        // a flat ceiling, but most of the underside is still within 3 mm of one.
+        assert!(now > 0.65, "{:.0} % held", now * 100.0);
+        // The earlier Medium, which started supporting only below 40 degrees,
+        // held little more than the slab's edges.
+        let before = underside_held(&slab, &find_points(&slab, &ResinProcess { support_angle: 40.0, support_spacing: 5.0, ..p }));
+        assert!(before < 0.4 && now > before * 2.0, "{:.0} % held before, {:.0} % now", before * 100.0, now * 100.0);
+    }
+
+    #[test]
+    fn new_automatic_tips_keep_clear_of_kept_supports() {
+        let tip = |x: f32| Target { pos: Vec3::new(x, 0.0, 5.0), normal: Vec3::NEG_Z, critical: false, size: None, tooth: false };
+        let new = vec![tip(0.0), tip(1.5), tip(4.0), tip(8.0)];
+        let kept = [Vec3::new(1.0, 0.0, 5.0)];
+        let left: Vec<f32> = clear_of_kept(new, &kept, 2.0).iter().map(|t| t.pos.x).collect();
+        assert_eq!(left, vec![4.0, 8.0]);
+    }
+
     #[test]
     fn support_presets_get_heavier() {
         use crate::profiles::SupportPreset;
@@ -2141,9 +2204,9 @@ mod tests {
         let owned: Vec<Target> = teeth.iter().map(|t| **t).collect();
         let gap = longest_gap(&owned, Vec3::new(30.0, 40.0, mn.z), Vec3::X, 20.0, 0.5);
         assert!(gap < p.support_spacing, "a {gap} mm stretch of the edge without a tooth");
-        // Teeth are thicker, so the supports take more resin than without them.
-        let plain: Vec<Target> = points.iter().map(|t| Target { tooth: false, ..*t }).collect();
-        let with = build_structure(&points, &m, &p).mesh.volume();
+        // Teeth are thicker, so they take more resin than plain supports in their place.
+        let plain: Vec<Target> = owned.iter().map(|t| Target { tooth: false, ..*t }).collect();
+        let with = build_structure(&owned, &m, &p).mesh.volume();
         let without = build_structure(&plain, &m, &p).mesh.volume();
         assert!(with > without * 1.1, "{with} with teeth, {without} without");
         // Turned off, there are none.

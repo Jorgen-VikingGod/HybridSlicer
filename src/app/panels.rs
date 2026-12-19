@@ -696,11 +696,28 @@ impl App {
                 }
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button(crate::i18n::tr("Add automatically")).on_hover_text(crate::i18n::tr("Lift the model and place supports wherever it needs holding")).clicked() {
+        let following = o.support_points.iter().filter(|s| s.size.is_none()).count();
+        let kept = o.support_points.len() - following;
+        let automatic = o.support_points.iter().filter(|s| !s.manual && s.size.is_none()).count();
+        let placed_with = self.support_placed_with.get(&o.id).copied();
+        // Supports placed with other settings than the ones shown now: a new
+        // strength only changes their thickness until they are placed again.
+        if automatic > 0 && placed_with.is_some_and(|k| k != crate::resin::supports::placement_key(&self.resin_process)) {
+            ui.label(RichText::new(crate::i18n::tr("These supports were placed with other settings. Place them again to get as many as the settings ask for.")).small().color(ui_yellow()));
+            if ui.button(crate::i18n::tr("Place again")).on_hover_text(crate::i18n::tr("Place the automatic supports again with the settings shown. Supports placed by hand or with their own sizes stay.")).clicked() {
                 self.push_undo();
                 let count = self.auto_support(o.id);
-                self.toast(&ctx, ToastKind::Good, format!("Placed {count} supports."));
+                self.toast(&ctx, ToastKind::Good, crate::i18n::tr("Placed {count} supports.").replace("{count}", &count.to_string()));
+            }
+        }
+        if kept > 0 {
+            ui.label(RichText::new(crate::i18n::tr("{count} supports keep their own sizes. The strength only applies to the others and to supports added next.").replace("{count}", &kept.to_string())).small().color(ui_dim()));
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(crate::i18n::tr("Add automatically")).on_hover_text(crate::i18n::tr("Lift the model and place supports wherever it needs holding. Supports placed by hand or with their own sizes stay.")).clicked() {
+                self.push_undo();
+                let count = self.auto_support(o.id);
+                self.toast(&ctx, ToastKind::Good, crate::i18n::tr("Placed {count} supports.").replace("{count}", &count.to_string()));
             }
             if ui.add_enabled(!o.support_points.is_empty(), egui::Button::new(crate::i18n::tr("Remove all"))).clicked() {
                 self.push_undo();
@@ -709,12 +726,10 @@ impl App {
                 }
             }
         });
-        let following = o.support_points.iter().filter(|s| s.size.is_none()).count();
-        let kept = o.support_points.len() - following;
         ui.horizontal_wrapped(|ui| {
             let keep = ui
                 .add_enabled(following > 0, egui::Button::new(crate::i18n::tr("Keep these sizes")))
-                .on_hover_text(crate::i18n::tr("The supports placed so far keep their thickness. Then pick another strength, or change the sizes, for the supports you add next."));
+                .on_hover_text(crate::i18n::tr("The supports placed so far keep their thickness and stay when supports are added automatically. Their number and places don't change: pick another strength, or change the sizes, for the supports you add next."));
             if keep.clicked() {
                 self.push_undo();
                 let size = crate::resin::supports::SupportSize::of(&self.resin_process);

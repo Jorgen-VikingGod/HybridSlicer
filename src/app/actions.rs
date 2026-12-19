@@ -753,7 +753,9 @@ impl App {
         }
     }
 
-    /// Lift a model off the plate and find everywhere it needs holding.
+    /// Lift a model off the plate and find everywhere it needs holding. The
+    /// automatic supports that follow the settings are placed again; those
+    /// placed by hand or given their own sizes stay. Returns how many were placed.
     pub fn auto_support(&mut self, id: u64) -> usize {
         let process = self.resin_process.clone();
         let Some(o) = self.plate_mut().objects.iter_mut().find(|o| o.id == id) else { return 0 };
@@ -761,21 +763,23 @@ impl App {
         o.drop_to_plate(lift);
         let world = o.world_mesh();
         let blocked = o.support_blocked();
-        let points = supports::find_points_with(&world, &process, &blocked);
-        let inv = o.matrix().inverse();
-        let normal_m = o.matrix().transpose();
-        o.support_points = points
-            .iter()
-            .map(|t| supports::SupportPoint {
-                pos: inv.transform_point3(t.pos).to_array(),
-                normal: normal_m.transform_vector3(t.normal).normalize_or_zero().to_array(),
-                manual: false,
-                critical: t.critical,
-                size: None,
-                tooth: t.tooth,
-            })
-            .collect();
-        o.support_points.len()
+        let kept: Vec<supports::SupportPoint> = o.support_points.iter().filter(|s| s.manual || s.size.is_some()).cloned().collect();
+        let m = o.matrix();
+        let kept_at: Vec<glam::Vec3> = kept.iter().map(|s| m.transform_point3(glam::Vec3::from(s.pos))).collect();
+        let points = supports::clear_of_kept(supports::find_points_with(&world, &process, &blocked), &kept_at, process.support_spacing.max(0.5) * 0.5);
+        let inv = m.inverse();
+        let normal_m = m.transpose();
+        o.support_points = kept;
+        o.support_points.extend(points.iter().map(|t| supports::SupportPoint {
+            pos: inv.transform_point3(t.pos).to_array(),
+            normal: normal_m.transform_vector3(t.normal).normalize_or_zero().to_array(),
+            manual: false,
+            critical: t.critical,
+            size: None,
+            tooth: t.tooth,
+        }));
+        self.support_placed_with.insert(id, supports::placement_key(&process));
+        points.len()
     }
 
     pub fn auto_support_all(&mut self) {

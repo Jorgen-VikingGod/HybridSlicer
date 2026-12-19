@@ -361,6 +361,9 @@ pub struct App {
     /// Where each object's parts start in mid-air, for "Highlight overhangs"
     /// (see `App::refresh_islands`).
     pub islands: AHashMap<u64, IslandCache>,
+    /// The settings each object's automatic supports were last placed with
+    /// (`supports::placement_key`), so the panel can say when they no longer match.
+    pub support_placed_with: AHashMap<u64, [f32; 6]>,
     pub toasts: Vec<Toast>,
     /// File dialogs asked for and not answered yet.
     pub dialogs: craft_dialogs::Dialogs<dialogs::Pick>,
@@ -561,6 +564,7 @@ impl App {
             layer_pan: egui::Vec2::ZERO,
             supports: AHashMap::new(),
             islands: AHashMap::new(),
+            support_placed_with: AHashMap::new(),
             toasts: Vec::new(),
             dialogs: {
                 let ctx = cc.egui_ctx.clone();

@@ -1919,8 +1919,8 @@ impl SupportPreset {
     /// (support angle, spacing, tip, contact depth, pillar, base, join distance, coverage, flat extra, ring tips, ring radius)
     fn values(self) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32, u32, f32) {
         match self {
-            SupportPreset::Light => (32.0, 7.0, 0.30, 0.10, 1.0, 4.0, 10.0, 90.0, 25.0, 3, 1.0),
-            SupportPreset::Medium => (40.0, 5.0, 0.35, 0.12, 1.2, 5.0, 8.0, 97.0, 50.0, 4, 1.2),
+            SupportPreset::Light => (40.0, 6.0, 0.30, 0.10, 1.0, 4.0, 10.0, 90.0, 25.0, 3, 1.0),
+            SupportPreset::Medium => (50.0, 4.0, 0.35, 0.12, 1.2, 5.0, 8.0, 97.0, 50.0, 4, 1.2),
             SupportPreset::Heavy => (50.0, 3.5, 0.50, 0.15, 1.6, 6.5, 6.0, 100.0, 100.0, 6, 1.5),
         }
     }
@@ -1990,8 +1990,8 @@ impl Default for ResinProcess {
             tip_length: 2.0,
             pillar_diameter: 1.2,
             base_diameter: 5.0,
-            support_angle: 40.0,
-            support_spacing: 5.0,
+            support_angle: 50.0,
+            support_spacing: 4.0,
             support_coverage: 97.0,
             support_flat_extra: 50.0,
             island_ring_count: 4,
