@@ -1,7 +1,7 @@
 //! Triangle meshes: reading model files, checking and repairing them,
 //! cutting, splitting, ray casting and basic shapes.
 
-use ahash::{AHashMap, AHashSet};
+use ahash::AHashMap;
 use glam::{Mat4, Vec3};
 use rayon::prelude::*;
 use std::path::Path;
@@ -260,12 +260,40 @@ impl Mesh {
                     .unwrap_or(false)
             })
         });
-        // Remove exact duplicate faces.
-        let mut seen: AHashSet<[u32; 3]> = AHashSet::with_capacity(self.t.len());
-        self.t.retain(|t| {
+        // Remove exact duplicate faces. Two faces on the same corners facing
+        // opposite ways are a wall between two parts glued together: they
+        // cancel out, so both go. Removing only one would leave a one-sided
+        // sheet inside the model that fills layers out to the edge of the screen.
+        let facing = |t: &[u32; 3]| {
+            let r = t.iter().position(|v| v == t.iter().min().unwrap()).unwrap();
+            t[(r + 1) % 3] < t[(r + 2) % 3]
+        };
+        // Per set of corners: how many more faces look one way than the other.
+        // One face is kept for whatever doesn't cancel.
+        let mut net: AHashMap<[u32; 3], i32> = AHashMap::with_capacity(self.t.len());
+        for t in &self.t {
             let mut k = *t;
             k.sort_unstable();
-            k[0] != k[1] && k[1] != k[2] && seen.insert(k)
+            if k[0] != k[1] && k[1] != k[2] {
+                *net.entry(k).or_default() += if facing(t) { 1 } else { -1 };
+            }
+        }
+        let mut keep = vec![false; self.t.len()];
+        for (i, t) in self.t.iter().enumerate() {
+            let mut k = *t;
+            k.sort_unstable();
+            if let Some(e) = net.get_mut(&k) {
+                if *e != 0 && (*e > 0) == facing(t) {
+                    keep[i] = true;
+                    // Only once.
+                    *e = 0;
+                }
+            }
+        }
+        let mut i = 0;
+        self.t.retain(|_| {
+            i += 1;
+            keep[i - 1]
         });
         let removed = before - self.t.len();
         if removed > 0 {
@@ -1335,6 +1363,34 @@ mod tests {
         let r = m.report();
         assert!(r.is_clean(), "{r:?}");
         assert!(r.volume > 990.0, "{r:?}");
+    }
+
+    #[test]
+    fn parts_glued_wall_to_wall_lose_the_wall() {
+        // Two boxes side by side in one file, sharing the wall between them:
+        // the wall's faces are there twice, facing opposite ways.
+        // The second is the first mirrored across that wall, so the wall is
+        // cut into the same triangles from both sides.
+        let mut m = make_box(Vec3::splat(10.0));
+        let twin = m.transformed(&(Mat4::from_translation(Vec3::new(20.0, 0.0, 0.0)) * Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0))));
+        m.append(&twin);
+        m.weld(1e-4);
+        // A face stored twice the same way is kept once.
+        m.t.push(m.t[0]);
+        let notes = m.repair();
+        assert_eq!(notes, vec!["removed 5 bad or duplicate faces".to_string()]);
+        let r = m.report();
+        assert!(r.is_clean() && r.shells == 1, "{r:?}");
+        assert!((r.volume - 2000.0).abs() < 1e-2, "{r:?}");
+        // Every line across a slice through the middle goes in and out as
+        // often: nothing is filled out to the edge of the screen.
+        let all: Vec<u32> = (0..m.t.len() as u32).collect();
+        let mut segs = Vec::new();
+        crate::slicing::plane_segments(&m, &all, 5.0, &mut segs);
+        for y in [0.5f32, 2.5, 5.0, 9.5] {
+            let w: i32 = segs.iter().filter(|s| (s[1] <= y) != (s[3] <= y)).map(|s| if s[3] > s[1] { 1 } else { -1 }).sum();
+            assert_eq!(w, 0, "row {y}");
+        }
     }
 
     #[test]
