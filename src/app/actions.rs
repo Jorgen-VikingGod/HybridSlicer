@@ -725,6 +725,7 @@ impl App {
                     branches: s.branches,
                     landed: s.landed_on_model,
                     unreachable: s.unreachable,
+                    unreachable_at: s.unreachable_at,
                     skipped: s.skipped,
                 },
             );

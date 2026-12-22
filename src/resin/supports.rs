@@ -900,6 +900,8 @@ pub struct Structure {
     pub landed_on_model: usize,
     /// Parts that would fall off but have no clear way to hold them.
     pub unreachable: usize,
+    /// Where those are: the view marks them, as nothing is built there.
+    pub unreachable_at: Vec<Vec3>,
     /// Surface spots left out because no clean path reached them; their
     /// neighbours hold that area.
     pub skipped: usize,
@@ -1093,6 +1095,9 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
         let Some(leave) = leave else {
             s.unreachable += t.critical as usize;
             s.skipped += (!t.critical) as usize;
+            if t.critical {
+                s.unreachable_at.push(t.pos);
+            }
             continue;
         };
         let mut joint = point + leave * p.tip_length;
@@ -1174,6 +1179,9 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
             if !t.critical || !p.supports_on_model {
                 s.unreachable += t.critical as usize;
                 s.skipped += (!t.critical) as usize;
+                if t.critical {
+                    s.unreachable_at.push(t.pos);
+                }
                 continue;
             }
             match bvh.cast(joint, -Vec3::Z, joint.z + 1.0) {
@@ -1182,6 +1190,7 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
                 Some(hit) if hit.normal.z > 0.3 && clear_rod(joint, hit.point + Vec3::Z * (p.tip_length * 0.5), neck_r, false) => Some(hit.point),
                 _ => {
                     s.unreachable += 1;
+                    s.unreachable_at.push(t.pos);
                     continue;
                 }
             }
@@ -2137,6 +2146,26 @@ mod tests {
         assert!((pillar_radius(0.6, 50.0) - 0.9).abs() < 1e-5);
         assert!((pillar_radius(0.6, 200.0) - 0.9).abs() < 1e-5);
         assert!(pillar_radius(0.6, 35.0) > 0.6 && pillar_radius(0.6, 35.0) < 0.9);
+    }
+
+    #[test]
+    fn spots_with_no_room_for_a_support_are_reported_where_they_are() {
+        // A wide slab hanging 1.2 mm above a block as wide, with supports kept
+        // off the model: no pillar reaches the plate from under it.
+        let block = make_box(Vec3::new(100.0, 100.0, 10.0)).transformed(&Mat4::from_translation(Vec3::new(10.0, 10.0, 0.0)));
+        let slab = make_box(Vec3::new(100.0, 100.0, 3.0)).transformed(&Mat4::from_translation(Vec3::new(10.0, 10.0, 11.2)));
+        let mut m = block.clone();
+        m.append(&slab);
+        let spot = Vec3::new(61.3, 57.7, 11.2);
+        let t = Target { pos: spot, normal: -Vec3::Z, critical: true, size: None, tooth: false };
+        let p = ResinProcess { supports_on_model: false, ..proc() };
+        let s = build_structure(&[t], &m, &p);
+        assert_eq!((s.unreachable, s.pillars), (1, 0));
+        assert_eq!(s.unreachable_at, vec![spot]);
+        // With room under it, the same spot is held and nothing is reported.
+        let s = build_structure(&[t], &slab, &p);
+        assert_eq!((s.unreachable, s.pillars), (0, 1));
+        assert!(s.unreachable_at.is_empty());
     }
 
     #[test]

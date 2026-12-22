@@ -246,6 +246,8 @@ pub struct SupportCache {
     pub branches: usize,
     pub landed: usize,
     pub unreachable: usize,
+    /// Where those spots are, on the plate: drawn as red dots.
+    pub unreachable_at: Vec<Vec3>,
     pub skipped: usize,
 }
 
