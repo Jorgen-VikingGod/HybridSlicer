@@ -30,9 +30,11 @@ Data or code taken from a project under MIT or Apache-2.0 is credited in `NOTICE
   and publish releases (`cache.yml` fills on `main` the build cache the release jobs read: a tag
   can't read another tag's cache). Run `cargo test` yourself before you call a change done, and
   report the result. The release jobs run the tests once, on Linux.
-- Headless checks without a window: `--export <file>` slices and saves (`.gcode`, or `.sl1`,
-  `.ctb`, `.goo`, `.pwmx` and others with `--resin`), `--bench-resin <model>` prints timings,
-  `--screenshot <file.png>` draws the window and exits.
+- Headless checks without a window: `--bench-resin <model>` and `--bench-fdm <model>` slice and
+  print timings, and save the print with `--export <file>`. `--mcp` runs without a window too.
+- `--export <file>` without one of those opens the window, slices, saves and quits (`.gcode`, or
+  `.sl1`, `.ctb`, `.goo`, `.pwmx` and others with `--resin`). `--screenshot <file.png>` draws the
+  window, saves the picture and quits.
 - Driving the open window: `HYBRIDSLICER_CONTROL_PORT=0` starts craft-automation's control
   server (clicks, keys, `ui.menu.invoke`, `ui.screenshot`, `app.state`; see `src/app/control.rs`).
   `docs/automation/control.py` runs a JSON list of steps against a fresh settings folder.
