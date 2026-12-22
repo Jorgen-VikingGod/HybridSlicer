@@ -1291,13 +1291,12 @@ impl App {
                         });
                     }
                     // Spots that need holding but where no support could be
-                    // built: always a bright red dot, larger than an island's,
-                    // as they print in mid-air.
+                    // built: always a bright red dot, as they print in mid-air.
                     let missing: &[Vec3] = self.supports.get(&o.id).map(|s| s.unreachable_at.as_slice()).unwrap_or(&[]);
                     for p in missing {
                         objects.push(DrawObject {
                             mesh_id: ISLAND_MESH,
-                            model: Mat4::from_scale_rotation_translation(Vec3::splat(1.0), glam::Quat::IDENTITY, *p),
+                            model: Mat4::from_scale_rotation_translation(Vec3::splat(0.5), glam::Quat::IDENTITY, *p),
                             color: [1.0, 0.12, 0.10, 1.0],
                             selected: false,
                             overhang: false,
@@ -1327,16 +1326,19 @@ impl App {
                         let color = [0.56, 0.62, 0.70, 1.0];
                         // Seen from below the plate the raft and the forest of
                         // pillars would hide the model's underside, which is
-                        // where supports go: both turn almost clear, and each
-                        // tip shows as a solid dot where it touches the model.
+                        // where supports go: the pillars are left out, the raft
+                        // turns almost clear, and each tip shows as a small dot
+                        // where it touches the model. The model stays solid, so
+                        // a dot behind it stays hidden.
                         let below = self.camera.eye().z < 0.0;
-                        let faint = [color[0], color[1], color[2], 0.12];
-                        objects.push(DrawObject { mesh_id: s.mesh_id, model: Mat4::IDENTITY, color: if below { faint } else { color }, selected: false, overhang: false, ghost: below });
+                        if !below {
+                            objects.push(DrawObject { mesh_id: s.mesh_id, model: Mat4::IDENTITY, color, selected: false, overhang: false, ghost: false });
+                        }
                         if s.raft_start < s.mesh.t.len() {
                             objects.push(DrawObject {
                                 mesh_id: s.raft_id,
                                 model: Mat4::IDENTITY,
-                                color: if below { faint } else { color },
+                                color: if below { [color[0], color[1], color[2], 0.10] } else { color },
                                 selected: false,
                                 overhang: false,
                                 ghost: below,
@@ -1346,7 +1348,7 @@ impl App {
                             for t in o.world_points().iter().filter(|t| !missing.iter().any(|m| m.distance(t.pos) < 1e-3)) {
                                 objects.push(DrawObject {
                                     mesh_id: ISLAND_MESH,
-                                    model: Mat4::from_scale_rotation_translation(Vec3::splat(0.45), glam::Quat::IDENTITY, t.pos),
+                                    model: Mat4::from_scale_rotation_translation(Vec3::splat(0.3), glam::Quat::IDENTITY, t.pos),
                                     color: [0.62, 0.78, 0.95, 1.0],
                                     selected: false,
                                     overhang: false,
