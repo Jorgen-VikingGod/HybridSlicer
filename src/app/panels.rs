@@ -1048,6 +1048,18 @@ impl App {
             if !s.islands.is_empty() {
                 let text = if s.islands.len() == 1 { "1 floating part starts here".to_string() } else { format!("{} floating parts start here", s.islands.len()) };
                 ui.label(RichText::new(text).color(ui_red()));
+                let here: Vec<crate::resin::IslandEntry> = res.island_entries.iter().filter(|e| e.layer == i).cloned().collect();
+                if !here.is_empty()
+                    && ui
+                        .button(crate::i18n::tr("Add a support under each"))
+                        .on_hover_text(crate::i18n::tr("Places a support where each part on this layer starts. Slice again to check."))
+                        .clicked()
+                {
+                    let added = self.support_islands(&here);
+                    if added < here.len() {
+                        self.toast(ui.ctx(), ToastKind::Info, crate::i18n::tr("Some of them are not on a model's underside: place those by hand."));
+                    }
+                }
             }
         }
         section(ui, crate::i18n::tr("LIT AREA BY HEIGHT"));
@@ -1114,12 +1126,12 @@ impl App {
             let next = by_layer.iter().find(|&&k| res.island_entries[k].layer > here);
             if ui.add_enabled(prev.is_some(), egui::Button::new(crate::i18n::tr("◀ Previous"))).clicked() {
                 if let Some(&k) = prev {
-                    self.resin_layer = res.island_entries[k].layer;
+                    self.show_island(&res.island_entries[k]);
                 }
             }
             if ui.add_enabled(next.is_some(), egui::Button::new(crate::i18n::tr("Next ▶"))).clicked() {
                 if let Some(&k) = next {
-                    self.resin_layer = res.island_entries[k].layer;
+                    self.show_island(&res.island_entries[k]);
                 }
             }
         });
@@ -1131,12 +1143,56 @@ impl App {
             };
             let text = format!("Layer {} · {:.1} mm · {:.2} mm² · x {:.0}, y {:.0}", e.layer + 1, e.z, e.area_mm2, e.x, e.y);
             if ui.add(egui::Button::new(RichText::new(text).small().color(color)).frame(false)).on_hover_text(crate::i18n::tr("Show this layer")).clicked() {
-                self.resin_layer = e.layer;
+                self.show_island(e);
             }
         }
         if res.island_entries.len() > 12 {
             ui.label(RichText::new(format!("and {} smaller ones. Use Next to step through all of them.", res.island_entries.len() - 12)).small().color(ui_faint()));
         }
+    }
+
+    /// Puts a support where each floating part starts: on the face looking
+    /// down nearest the spot, on whichever model has it. Returns how many.
+    fn support_islands(&mut self, entries: &[crate::resin::IslandEntry]) -> usize {
+        let layer = self.resin_process.layer_height;
+        let mut added = 0;
+        let mut first = true;
+        for e in entries {
+            // The part's first layer is cured between z - layer and z.
+            let spot = glam::Vec3::new(e.x, e.y, e.z - layer * 0.5);
+            let mut best: Option<(f32, u64, glam::Vec3, glam::Vec3)> = None;
+            for o in self.plate().objects.iter().filter(|o| o.visible) {
+                let world = o.world_mesh();
+                for t in 0..world.t.len() {
+                    let n = world.tri_normal(t);
+                    if n.z > -0.2 {
+                        continue;
+                    }
+                    let [a, b, c] = world.tri(t);
+                    let centre = (a + b + c) / 3.0;
+                    let d = centre.distance(spot);
+                    if best.map_or(true, |(bd, ..)| d < bd) {
+                        best = Some((d, o.id, centre, n));
+                    }
+                }
+            }
+            // Further than a millimetre, it is not this part's underside.
+            if let Some((_, id, at, n)) = best.filter(|b| b.0 < 1.0) {
+                if first {
+                    self.push_undo();
+                    first = false;
+                }
+                self.add_point_no_undo(id, at, n);
+                added += 1;
+            }
+        }
+        added
+    }
+
+    /// Go to the layer a floating part starts on and turn the 3D view to it.
+    fn show_island(&mut self, e: &crate::resin::IslandEntry) {
+        self.resin_layer = e.layer;
+        self.camera.target = glam::Vec3::new(e.x, e.y, e.z);
     }
 
     fn area_chart(&mut self, ui: &mut egui::Ui, res: &crate::resin::ResinResult) {

@@ -415,6 +415,11 @@ impl App {
 
     fn add_point(&mut self, id: u64, hit: Vec3, n: Vec3) {
         self.push_undo();
+        self.add_point_no_undo(id, hit, n);
+    }
+
+    /// A support by hand where `hit` on model `id` faces `n`.
+    pub(super) fn add_point_no_undo(&mut self, id: u64, hit: Vec3, n: Vec3) {
         self.selection = vec![id];
         let lift = self.resin_process.lift_from_plate;
         let Some(o) = self.plate_mut().objects.iter_mut().find(|o| o.id == id) else { return };
@@ -1095,6 +1100,21 @@ impl App {
                     let mut high = self.resin_layer.min(n - 1);
                     let z = res.stats.get(high).map(|s| s.z).unwrap_or(0.0);
                     Self::layer_slider(ui, slider, n, &mut high, None, format!("{z:.2} mm"), accent);
+                    // The floating parts that start on this layer, ringed in
+                    // the 3D view too, where they sit on the model.
+                    let painter = ui.painter_at(rect);
+                    for e in res.island_entries.iter().filter(|e| e.layer == self.resin_layer) {
+                        if let Some(p) = self.to_screen(rect, Vec3::new(e.x, e.y, e.z)) {
+                            let color = match e.severity {
+                                crate::resin::IslandSeverity::Critical => ui_red(),
+                                crate::resin::IslandSeverity::Minor => ui_yellow(),
+                                crate::resin::IslandSeverity::Speck => CANVAS_DIM,
+                            };
+                            painter.circle_stroke(p, 9.0, Stroke::new(2.0, color));
+                            painter.circle_stroke(p, 10.5, Stroke::new(1.0, Color32::BLACK));
+                            painter.circle_filled(p, 2.0, color);
+                        }
+                    }
                     self.resin_layer = high;
                 }
             }

@@ -584,7 +584,7 @@ A closed hollow traps liquid resin, so add **drain holes**:
 
 ## Floating parts and trapped resin
 
-After slicing, **Worth checking** and the **Floating parts** list name every island that would start in mid-air, sorted into *critical*, *minor* and specks, with the area they cover and their height (step through them with *Previous / Next*, *Show this layer*). A separate check finds **resin trapped inside** a hollow print and tells you about how many millilitres would be sealed in, and to add a drain hole.
+After slicing, **Worth checking** and the **Floating parts** list name every island that would start in mid-air, sorted into *critical*, *minor* and specks, with the area they cover and their height (step through them with *Previous / Next*, *Show this layer*). The 3D view turns to the one you pick, and each part starting on the current layer is ringed there in its colour. **Add a support under each**, under *This layer*, places a support by hand where each of them starts; slice again to check. A separate check finds **resin trapped inside** a hollow print and tells you about how many millilitres would be sealed in, and to add a drain hole.
 
 **Hints:** critical islands need a support; specks can be ignored. Trapped resin means a closed void: add a drain hole or open it.
 
