@@ -11,6 +11,8 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SAMPLES: u32 = 4;
 /// Each block of toolpath data stays under common buffer limits.
 const SEGS_PER_CHUNK: usize = 3_000_000;
+/// The most spots painted on the models at once.
+pub const MAX_SPOTS: usize = 64;
 
 const SHADER: &str = r#"
 struct Globals {
@@ -19,7 +21,8 @@ struct Globals {
     clip: vec4<f32>,      // x: height, y: enabled, z: overhang cosine
     bed: vec4<f32>,       // x, y, round, unused
     accent: vec4<f32>,
-    mask: vec4<u32>,
+    mask: vec4<u32>,      // x: toolpath features, y: spots in use
+    spots: array<vec4<f32>, 64>, // centre, size (negative: dim)
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 
@@ -107,6 +110,24 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         let t = clamp((-n.z - g.clip.z) / max(1.0 - g.clip.z, 0.001), 0.0, 1.0);
         let warn = mix(vec3<f32>(0.95, 0.42, 0.04), vec3<f32>(0.62, 0.03, 0.02), t);
         base = mix(base, warn, 0.6 + 0.4 * t);
+    }
+    if (in.flags.w > 0.5) {
+        // Painted spots: a red patch on the surface, fading at its rim.
+        for (var i = 0u; i < g.mask.y; i = i + 1u) {
+            let s = g.spots[i];
+            let r = abs(s.w);
+            let d = distance(in.world, s.xyz);
+            if (d < r) {
+                let t = 1.0 - smoothstep(r * 0.75, r, d);
+                var red = vec3<f32>(0.95, 0.04, 0.03);
+                var strength = 0.85;
+                if (s.w < 0.0) {
+                    red = vec3<f32>(0.40, 0.10, 0.09);
+                    strength = 0.6;
+                }
+                base = mix(base, red, t * strength);
+            }
+        }
     }
     var lit = shade(base, n, v);
     if (in.flags.x > 0.5) {
@@ -243,6 +264,7 @@ struct Globals {
     bed: [f32; 4],
     accent: [f32; 4],
     mask: [u32; 4],
+    spots: [[f32; 4]; MAX_SPOTS],
 }
 
 #[repr(C)]
@@ -323,6 +345,8 @@ pub struct DrawObject {
     pub selected: bool,
     pub overhang: bool,
     pub ghost: bool,
+    /// Show the draw list's spots on this one.
+    pub spots: bool,
 }
 
 pub struct DrawList {
@@ -337,6 +361,9 @@ pub struct DrawList {
     pub show_bed: bool,
     pub toolpath: Option<(u32, u32)>,
     pub feature_mask: u32,
+    /// Spots painted red on the models: centre and size in millimetres, a
+    /// negative size for a dim one. At most MAX_SPOTS are shown.
+    pub spots: Vec<[f32; 4]>,
 }
 
 struct GpuMesh {
@@ -671,7 +698,14 @@ impl Viewport3d {
             ],
             bed: [list.bed[0], list.bed[1], if list.round_bed { 1.0 } else { 0.0 }, size[1] as f32],
             accent: [list.accent[0], list.accent[1], list.accent[2], 1.0],
-            mask: [list.feature_mask, 0, 0, 0],
+            mask: [list.feature_mask, list.spots.len().min(MAX_SPOTS) as u32, 0, 0],
+            spots: {
+                let mut a = [[0.0; 4]; MAX_SPOTS];
+                for (d, s) in a.iter_mut().zip(&list.spots) {
+                    *d = *s;
+                }
+                a
+            },
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
 
@@ -686,7 +720,7 @@ impl Viewport3d {
                     if o.selected { 1.0 } else { 0.0 },
                     if o.overhang { 1.0 } else { 0.0 },
                     if o.model.determinant() < 0.0 { 1.0 } else { 0.0 },
-                    0.0,
+                    if o.spots { 1.0 } else { 0.0 },
                 ],
             })
             .collect();

@@ -1186,6 +1186,9 @@ impl App {
             push_line(&mut lines, Vec3::new(lo.x, hi.y, 0.05), Vec3::new(hi.x, lo.y, 0.05), red);
         }
         let mut objects = Vec::new();
+        // Spots painted on the models: position and size, see render::DrawList.
+        let mut spots: Vec<[f32; 4]> = Vec::new();
+        let mut island_spots: Vec<[f32; 4]> = Vec::new();
         let preview = self.stage == Stage::Preview;
         let show_models = !preview || self.resin();
         let mut clip = None;
@@ -1239,6 +1242,7 @@ impl App {
                             selected,
                             overhang: overhang_on,
                             ghost: false,
+                            spots: true,
                         });
                     }
                 } else {
@@ -1249,6 +1253,7 @@ impl App {
                         selected,
                         overhang: overhang_on,
                         ghost: false,
+                        spots: true,
                     });
                 }
                 if let Some(c) = &o.cavity {
@@ -1261,6 +1266,7 @@ impl App {
                             selected: false,
                             overhang: false,
                             ghost: false,
+                            spots: false,
                         });
                     }
                 }
@@ -1279,6 +1285,7 @@ impl App {
                                 selected: false,
                                 overhang: false,
                                 ghost: false,
+                                spots: false,
                             });
                         }
                         objects.push(DrawObject {
@@ -1288,38 +1295,29 @@ impl App {
                             selected: false,
                             overhang: false,
                             ghost: false,
+                            spots: false,
                         });
                     }
                     // Spots that need holding but where no support could be
-                    // built: always a bright red dot, as they print in mid-air.
-                    let missing: &[Vec3] = self.supports.get(&o.id).map(|s| s.unreachable_at.as_slice()).unwrap_or(&[]);
-                    for p in missing {
-                        objects.push(DrawObject {
-                            mesh_id: ISLAND_MESH,
-                            model: Mat4::from_scale_rotation_translation(Vec3::splat(0.5), glam::Quat::IDENTITY, *p),
-                            color: [1.0, 0.12, 0.10, 1.0],
-                            selected: false,
-                            overhang: false,
-                            ghost: false,
-                        });
+                    // built, nor one placed near enough to hold them, are
+                    // painted bright red on the model's surface, so the curve
+                    // underneath stays visible.
+                    let cache = self.supports.get(&o.id);
+                    for p in cache.map(|s| s.unreachable_at.as_slice()).unwrap_or(&[]) {
+                        spots.push(p.extend(1.2).to_array());
                     }
                     if let Some(c) = self.islands.get(&o.id).filter(|_| overhang_on) {
-                        // Each part that starts in mid-air gets a red dot at its
-                        // lowest point; a dimmer one once a support holds it. A
-                        // touch point with no support built doesn't hold it.
-                        let held: Vec<Vec3> = o.world_points().into_iter().map(|t| t.pos).filter(|p| !missing.iter().any(|m| m.distance(*p) < 1e-3)).collect();
+                        // Each part that starts in mid-air gets a red patch at
+                        // its lowest point; a dim one once a support holds it.
+                        // A touch point with no support built doesn't hold it.
+                        let failed: &[Vec3] = cache.map(|s| s.failed_at.as_slice()).unwrap_or(&[]);
+                        let held: Vec<Vec3> = o.world_points().into_iter().map(|t| t.pos).filter(|p| !failed.iter().any(|m| m.distance(*p) < 1e-3)).collect();
                         let shift = Vec3::new(o.pos.x, o.pos.y, 0.0);
                         for p in &c.starts {
                             let p = *p + shift;
                             let is_held = held.iter().any(|t| t.distance(p) < 1.5);
-                            objects.push(DrawObject {
-                                mesh_id: ISLAND_MESH,
-                                model: Mat4::from_scale_rotation_translation(Vec3::splat(0.7), glam::Quat::IDENTITY, p),
-                                color: if is_held { [0.55, 0.32, 0.30, 1.0] } else { [1.0, 0.12, 0.10, 1.0] },
-                                selected: false,
-                                overhang: false,
-                                ghost: false,
-                            });
+                            // A negative size marks a held one.
+                            island_spots.push(p.extend(if is_held { -1.0 } else { 1.0 }).to_array());
                         }
                     }
                     if let Some(s) = self.supports.get(&o.id) {
@@ -1332,7 +1330,7 @@ impl App {
                         // a dot behind it stays hidden.
                         let below = self.camera.eye().z < 0.0;
                         if !below {
-                            objects.push(DrawObject { mesh_id: s.mesh_id, model: Mat4::IDENTITY, color, selected: false, overhang: false, ghost: false });
+                            objects.push(DrawObject { mesh_id: s.mesh_id, model: Mat4::IDENTITY, color, selected: false, overhang: false, ghost: false, spots: false });
                         }
                         if s.raft_start < s.mesh.t.len() {
                             objects.push(DrawObject {
@@ -1342,10 +1340,11 @@ impl App {
                                 selected: false,
                                 overhang: false,
                                 ghost: below,
+                                spots: false,
                             });
                         }
                         if below {
-                            for t in o.world_points().iter().filter(|t| !missing.iter().any(|m| m.distance(t.pos) < 1e-3)) {
+                            for t in o.world_points().iter().filter(|t| !s.failed_at.iter().any(|m| m.distance(t.pos) < 1e-3)) {
                                 objects.push(DrawObject {
                                     mesh_id: ISLAND_MESH,
                                     model: Mat4::from_scale_rotation_translation(Vec3::splat(0.3), glam::Quat::IDENTITY, t.pos),
@@ -1353,6 +1352,7 @@ impl App {
                                     selected: false,
                                     overhang: false,
                                     ghost: false,
+                                    spots: false,
                                 });
                             }
                         }
@@ -1423,6 +1423,14 @@ impl App {
             show_bed: true,
             toolpath: if preview && !self.resin() { self.toolpath_range() } else { None },
             feature_mask: self.feature_mask(),
+            spots: {
+                // Unheld islands before held ones, after the spots no
+                // support can reach.
+                island_spots.sort_by(|a, b| b[3].total_cmp(&a[3]));
+                spots.extend(island_spots);
+                spots.truncate(crate::render::MAX_SPOTS);
+                spots
+            },
         }
     }
 
