@@ -936,6 +936,7 @@ fn process(r: &mut Reader, name: &str) -> FdmProcess {
         p.support_base = match t.trim() {
             "honeycomb" => SupportBase::Honeycomb,
             "lightning" => SupportBase::Lightning,
+            "rectilinear-grid" => SupportBase::Crossed,
             _ => SupportBase::Lines,
         };
     }

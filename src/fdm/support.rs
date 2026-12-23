@@ -11,7 +11,14 @@ pub struct SupportLayer {
     pub interface: Region,
 }
 
-/// What needs holding up on each layer.
+/// How tall a stretch of the model the overhang test looks down over. One layer sticks out
+/// by only a hair on a gentle slope, too thin to tell from noise in the mesh; over this
+/// height the same slope sticks out far enough to see, whatever the layer height.
+const OVERHANG_LOOK_DOWN_MM: f64 = 0.6;
+
+/// What needs holding up on each layer: the part of the layer that is new (not over the
+/// layer below) where the outline grows faster than the support angle allows, measured
+/// over `OVERHANG_LOOK_DOWN_MM` of height.
 fn overhangs(slices: &[Region], heights: &[f64], angle_deg: f64) -> Vec<Region> {
     let tan = angle_deg.to_radians().tan().max(0.05);
     (0..slices.len())
@@ -20,10 +27,26 @@ fn overhangs(slices: &[Region], heights: &[f64], angle_deg: f64) -> Vec<Region> 
             if i == 0 || slices[i].is_empty() {
                 return Vec::new();
             }
-            let reach = heights[i] / tan;
-            let held = geom::offset_round(&slices[i - 1], reach);
-            let bare = geom::diff(&slices[i], &held);
-            geom::remove_small(&geom::opening(&bare, 0.1), 0.05)
+            // New on this layer: what the layer below doesn't cover at all.
+            let new = geom::diff(&slices[i], &slices[i - 1]);
+            if new.is_empty() {
+                return Vec::new();
+            }
+            // Steep enough over a taller stretch: compare with a layer further down, which
+            // may hold up its own reach for every layer in between.
+            let (mut j, mut rise) = (i, 0.0);
+            while j > 0 && rise < OVERHANG_LOOK_DOWN_MM {
+                rise += heights[j];
+                j -= 1;
+            }
+            let steep = geom::diff(&slices[i], &geom::offset_round(&slices[j], rise / tan));
+            // That test sees only the outer edge of the slope: this layer's strip starts one
+            // layer's reach further in, so the steep part reaches in by as much.
+            let steep = geom::offset_round(&geom::opening(&steep, 0.1), heights[i] / tan);
+            // A layer's new strip is thin on a slope; widen it a hair so rounding in the
+            // outlines leaves no seam between one layer's strip and the next.
+            let band = geom::offset_round(&new, 0.02);
+            geom::remove_small(&geom::inter(&geom::inter(&band, &steep), &slices[i]), 0.01)
         })
         .collect()
 }
@@ -299,39 +322,48 @@ fn block_supports(prep: Prepared, slices: &[Region], p: &FdmProcess) -> Vec<Supp
                 // Separate pieces don't affect each other here, so a big group
                 // spreads them over threads, each looking only at the model and
                 // plate next to it.
-                let shape = |piece: Region| -> Region {
+                // What goes on down (`carried`) is only kept off the model; what prints here
+                // is also rid of slivers too thin to print. Under a slope each layer adds only
+                // a thin ring, and the rings must add up on the way down into the column that
+                // holds the slope, so the slivers stay in what is carried.
+                let shape = |piece: Region| -> (Region, Region) {
                     let (lo, hi) = geom::bbox(&piece).unwrap_or((DVec2::ZERO, DVec2::ZERO));
                     let pad = DVec2::splat(1.0);
-                    let mut here = geom::diff(&piece, &geom::crop(&clear[i], lo - pad, hi + pad));
-                    if p.support_plate_only {
-                        here = geom::diff(&here, &geom::crop(&below[i], lo - pad, hi + pad));
-                    }
-                    here = geom::simplify_region(&here, SUPPORT_TOLERANCE_MM);
-                    here = geom::remove_small(&geom::opening(&here, 0.3), 1.0);
-                    if p.support_style == SupportStyle::Grid && !here.is_empty() {
+                    let keep_off = |r: &Region| -> Region {
+                        let mut r = geom::diff(r, &geom::crop(&clear[i], lo - pad, hi + pad));
+                        if p.support_plate_only {
+                            r = geom::diff(&r, &geom::crop(&below[i], lo - pad, hi + pad));
+                        }
+                        r
+                    };
+                    let mut carried = geom::remove_small(&geom::simplify_region(&keep_off(&piece), SUPPORT_TOLERANCE_MM), 0.01);
+                    if p.support_style == SupportStyle::Grid && !carried.is_empty() {
                         // A rectangle around each patch, still kept off the model.
-                        let boxes: Region = geom::islands(&here)
+                        let boxes: Region = geom::islands(&geom::opening(&carried, 0.2))
                             .iter()
                             .filter_map(|isl| geom::bbox(&isl.region()))
                             .map(|(a, b)| geom::rect(a, b))
                             .collect();
-                        let boxes = geom::union(&boxes);
-                        here = geom::diff(&boxes, &geom::crop(&clear[i], lo - pad, hi + pad));
-                        if p.support_plate_only {
-                            here = geom::diff(&here, &geom::crop(&below[i], lo - pad, hi + pad));
-                        }
+                        carried = geom::union2(&carried, &keep_off(&geom::union(&boxes)));
                     }
                     // Rounded offsets leave a lot of points; supports don't need them, and
                     // every later layer's work grows with them.
-                    geom::simplify_region(&here, SUPPORT_TOLERANCE_MM)
+                    let carried = geom::simplify_region(&carried, SUPPORT_TOLERANCE_MM);
+                    let printed = geom::remove_small(&geom::opening(&carried, 0.2), 0.5);
+                    (carried, printed)
                 };
-                let here: Region = if members.len() > 40 {
+                let (carried, here): (Region, Region) = if members.len() > 40 {
                     let pieces = geom::islands(&acc);
-                    pieces.par_iter().flat_map_iter(|isl| shape(isl.region())).collect()
+                    let parts: Vec<(Region, Region)> = pieces.par_iter().map(|isl| shape(isl.region())).collect();
+                    parts.into_iter().fold((Vec::new(), Vec::new()), |(mut c, mut h), (pc, ph)| {
+                        c.extend(pc);
+                        h.extend(ph);
+                        (c, h)
+                    })
                 } else {
                     shape(acc.clone())
                 };
-                acc = here.clone();
+                acc = carried;
                 out.push((i, here));
             }
             out
@@ -613,6 +645,109 @@ mod tests {
     fn over_block(l: &SupportLayer) -> f64 {
         let all: Region = l.body.iter().chain(l.interface.iter()).cloned().collect();
         geom::region_area(&geom::inter(&geom::union(&all), &block_footprint()))
+    }
+
+    /// A round post widening into a cone, its side at `slope` degrees from flat: the slices
+    /// and the ring that sticks out past the post.
+    fn cone(slope: f64, h: f64) -> (Vec<Region>, Vec<f64>, Region) {
+        let (post, top, grow) = (2.0, 10.0, 1.0 / slope.to_radians().tan());
+        let n = (14.0 / h).round() as usize;
+        let mut slices = Vec::new();
+        let mut r_max: f64 = post;
+        for i in 0..n {
+            let z = (i as f64 + 1.0) * h;
+            let r = if z < 4.0 { post } else { (post + (z - 4.0) * grow).min(top) };
+            r_max = r_max.max(r);
+            slices.push(vec![geom::circle(DVec2::ZERO, r, 96)]);
+        }
+        let ring = geom::diff(&vec![geom::circle(DVec2::ZERO, r_max, 96)], &vec![geom::circle(DVec2::ZERO, post, 96)]);
+        (slices, vec![h; n], ring)
+    }
+
+    fn flagged(over: &[Region]) -> Region {
+        geom::union(&over.iter().flatten().cloned().collect::<Region>())
+    }
+
+    #[test]
+    fn gentle_slopes_count_as_overhangs_at_any_layer_height() {
+        for h in [0.08, 0.12, 0.2, 0.3] {
+            for slope in [10.0, 20.0, 28.0] {
+                let (slices, heights, ring) = cone(slope, h);
+                let over = overhangs(&slices, &heights, 35.0);
+                let seen = geom::region_area(&geom::inter(&flagged(&over), &ring)) / geom::region_area(&ring);
+                // Close to the support angle a little of the slope may be left to print on its own.
+                let want = if slope < 25.0 { 0.9 } else { 0.8 };
+                assert!(seen > want, "{slope}° slope at {h} mm layers: only {:.0}% of the underside found", seen * 100.0);
+            }
+        }
+    }
+
+    #[test]
+    fn steep_sides_need_no_support() {
+        for h in [0.08, 0.2] {
+            let (slices, heights, ring) = cone(50.0, h);
+            let over = overhangs(&slices, &heights, 35.0);
+            let seen = geom::region_area(&geom::inter(&flagged(&over), &ring)) / geom::region_area(&ring);
+            assert!(seen < 0.05, "a 50° side at {h} mm: {:.0}% flagged", seen * 100.0);
+        }
+    }
+
+    #[test]
+    fn a_flat_overhang_is_found_on_its_first_layer_only() {
+        // Looking further down must not flag the ledge again on the layers above its bottom,
+        // or the support would grow into the gap under it.
+        let (slices, heights) = ledge_over_block();
+        let over = overhangs(&slices, &heights, 35.0);
+        assert!(geom::region_area(&over[40]) > 100.0, "the ledge's underside: {}", geom::region_area(&over[40]));
+        for i in 41..45 {
+            assert!(geom::region_area(&over[i]) < 0.5, "layer {i}: {}", geom::region_area(&over[i]));
+        }
+    }
+
+    /// A ball on a thin post: a curved underside all round.
+    fn ball(h: f64) -> Vec<Region> {
+        let (r, cz) = (8.0, 12.0);
+        let n = (20.0 / h).round() as usize;
+        (0..n)
+            .map(|i| {
+                let z = (i as f64 + 0.5) * h;
+                let mut s: Region = Vec::new();
+                if z < cz {
+                    s.push(geom::circle(DVec2::ZERO, 1.5, 48));
+                }
+                let d = (r * r - (z - cz) * (z - cz)).max(0.0).sqrt();
+                if d > 0.05 {
+                    s.push(geom::circle(DVec2::ZERO, d, 96));
+                }
+                geom::union(&s)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn grid_support_holds_a_curved_underside_and_never_starts_in_the_air() {
+        for style in [SupportStyle::Snug, SupportStyle::Grid] {
+            for h in [0.08, 0.2] {
+                let slices = ball(h);
+                let heights = vec![h; slices.len()];
+                let p = FdmProcess { support: SupportKind::Normal, support_style: style, ..FdmProcess::default() };
+                let prep = prepare(&slices, &heights, &p, &Painted::default());
+                let s = generate_from(prep, &slices, &heights, &p);
+                let all = |l: &SupportLayer| geom::union(&l.body.iter().chain(l.interface.iter()).cloned().collect::<Region>());
+                // The ball's flat bottom (up to the 35° line, r = 8 sin 35° = 4.6) has support
+                // under it, round the post.
+                let under = geom::diff(&vec![geom::circle(DVec2::ZERO, 4.0, 96)], &vec![geom::circle(DVec2::ZERO, 2.5, 48)]);
+                let low = (2.0 / h) as usize;
+                let held = geom::region_area(&geom::inter(&all(&s[low]), &under)) / geom::region_area(&under);
+                assert!(held > 0.8, "{style:?} at {h} mm: {:.0}% under the ball", held * 100.0);
+                // Each layer of support stands on support or on the model.
+                for i in 1..s.len() {
+                    let below = geom::offset_round(&geom::union2(&all(&s[i - 1]), &slices[i - 1]), 0.3);
+                    let loose = geom::region_area(&geom::diff(&all(&s[i]), &below));
+                    assert!(loose < 0.5, "{style:?} at {h} mm, layer {i}: {loose:.2} mm² of support over nothing");
+                }
+            }
+        }
     }
 
     #[test]

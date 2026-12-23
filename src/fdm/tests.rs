@@ -2524,6 +2524,24 @@ fn the_top_of_the_support_can_be_ironed() {
 fn support_base_patterns_and_thicker_support_layers() {
     let amount = |r: &FdmResult| r.filament_by_feature[Feature::Support as usize];
     let (_, lines) = supported_table(|_| {});
+    // Plain lines keep one direction, so each layer's lines stand on the ones below;
+    // crossed lines turn a right angle from layer to layer. (The short joins between rows
+    // run across, so count length.)
+    let along_x = |r: &FdmResult, layer: u32| {
+        let (mut x, mut all) = (0.0, 0.0);
+        for s in r.segs.iter().filter(|s| s.layer == layer && s.feature == Feature::Support as u32) {
+            let d = Vec3::from(s.b) - Vec3::from(s.a);
+            all += d.length();
+            x += d.x.abs();
+        }
+        x / all
+    };
+    for l in [20, 21] {
+        assert!(along_x(&lines, l) > 0.8, "layer {l}: {}", along_x(&lines, l));
+    }
+    let (_, crossed) = supported_table(|p| p.support_base = SupportBase::Crossed);
+    let (a, b) = (along_x(&crossed, 20), along_x(&crossed, 21));
+    assert!(a.min(b) < 0.2 && a.max(b) > 0.8, "{a} and {b}");
     let (_, honey) = supported_table(|p| p.support_base = SupportBase::Honeycomb);
     assert!(directions(&honey, 20, Feature::Support).len() >= 3, "{:?}", directions(&honey, 20, Feature::Support));
     assert!(amount(&honey) > 0.0);
