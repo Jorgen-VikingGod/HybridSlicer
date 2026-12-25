@@ -246,6 +246,11 @@ pub struct SupportCache {
     pub branches: usize,
     pub landed: usize,
     pub unreachable: usize,
+    /// Where those spots are, on the plate, less any that a support built
+    /// close by holds: painted red on the model.
+    pub unreachable_at: Vec<Vec3>,
+    /// Every touch point no support could be built for, held or not.
+    pub failed_at: Vec<Vec3>,
     pub skipped: usize,
 }
 

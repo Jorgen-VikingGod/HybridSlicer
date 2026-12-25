@@ -772,7 +772,7 @@ impl App {
                     ui.label(RichText::new(format!("{} surface spots left out: no clean path to them, and supports around them hold the area", c.skipped)).small().color(ui_dim()));
                 }
                 if c.unreachable > 0 {
-                    ui.label(RichText::new(format!("{} spots have no clear path for a support", c.unreachable)).small().color(ui_red()));
+                    ui.label(RichText::new(format!("{} spots have no clear path for a support: the red patches on the model", c.unreachable)).small().color(ui_red()));
                 }
             }
         }

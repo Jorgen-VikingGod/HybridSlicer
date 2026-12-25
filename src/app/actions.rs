@@ -712,7 +712,10 @@ impl App {
                 continue;
             }
             let world = o.world_mesh();
-            let s = supports::build_structure(&o.world_points(), &world, &self.resin_process);
+            let points = o.world_points();
+            let s = supports::build_structure(&points, &world, &self.resin_process);
+            let failed_at = s.unreachable_at;
+            let unreachable_at = still_unheld(&failed_at, &points.iter().map(|t| t.pos).collect::<Vec<_>>());
             self.supports.insert(
                 o.id,
                 SupportCache {
@@ -724,7 +727,9 @@ impl App {
                     pillars: s.pillars,
                     branches: s.branches,
                     landed: s.landed_on_model,
-                    unreachable: s.unreachable,
+                    unreachable: unreachable_at.len(),
+                    unreachable_at,
+                    failed_at,
                     skipped: s.skipped,
                 },
             );
@@ -795,7 +800,9 @@ impl App {
         for o in self.plate().objects.iter().filter(|o| o.visible) {
             let Some(c) = self.islands.get(&o.id) else { continue };
             let shift = Vec3::new(o.pos.x, o.pos.y, 0.0);
-            let tips: Vec<Vec3> = o.world_points().iter().map(|t| t.pos).collect();
+            // A touch point whose support couldn't be built holds nothing.
+            let failed: &[Vec3] = self.supports.get(&o.id).map(|s| s.failed_at.as_slice()).unwrap_or(&[]);
+            let tips: Vec<Vec3> = o.world_points().iter().map(|t| t.pos).filter(|p| !failed.iter().any(|m| m.distance(*p) < 1e-3)).collect();
             // Known again by where it sits on the model: the first support lifts the model off the plate.
             let up = Vec3::Z * o.pos.z;
             for (s, &mesh) in c.spots.iter().zip(&c.mesh_ids) {
@@ -1970,5 +1977,38 @@ pub(super) fn job_object(o: &PlateObject) -> JobObject {
         plugin_data: o.plugin_data.clone(),
         pose: o.matrix(),
         ..Default::default()
+    }
+}
+
+/// How close a built support's tip must be to a spot with none of its own to
+/// hold it: the same reach as for a part starting in mid-air.
+const HOLDS_WITHIN: f32 = 1.5;
+
+/// The spots no support could be built for (`failed`) that no built support
+/// holds either: a touch point not among the failed ones within reach.
+fn still_unheld(failed: &[Vec3], touch: &[Vec3]) -> Vec<Vec3> {
+    let is_failed = |p: Vec3| failed.iter().any(|f| f.distance(p) < 1e-3);
+    let built: Vec<Vec3> = touch.iter().copied().filter(|p| !is_failed(*p)).collect();
+    failed.iter().copied().filter(|f| !built.iter().any(|b| b.distance(*f) < HOLDS_WITHIN)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_support_placed_next_to_a_spot_with_none_clears_it() {
+        let spot = Vec3::new(10.0, 10.0, 5.0);
+        let far = Vec3::new(30.0, 10.0, 5.0);
+        // Only the spot's own touch point: nothing holds it.
+        assert_eq!(still_unheld(&[spot], &[spot, far]), vec![spot]);
+        // A support built 1 mm away holds it.
+        let near = spot + Vec3::new(1.0, 0.0, 0.2);
+        assert!(still_unheld(&[spot], &[spot, near, far]).is_empty());
+        // One that failed as well does not.
+        assert_eq!(still_unheld(&[spot, near], &[spot, near, far]), vec![spot, near]);
+        // Nor does one 2 mm away.
+        let off = spot + Vec3::new(2.0, 0.0, 0.0);
+        assert_eq!(still_unheld(&[spot], &[spot, off]), vec![spot]);
     }
 }

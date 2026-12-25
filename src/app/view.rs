@@ -1191,6 +1191,8 @@ impl App {
             push_line(&mut lines, Vec3::new(lo.x, hi.y, 0.05), Vec3::new(hi.x, lo.y, 0.05), red);
         }
         let mut objects = Vec::new();
+        // Spots painted on the models: position and size, see render::DrawList.
+        let mut spots: Vec<[f32; 4]> = Vec::new();
         let preview = self.stage == Stage::Preview;
         let show_models = !preview || self.resin();
         let mut clip = None;
@@ -1245,6 +1247,7 @@ impl App {
                             overhang: overhang_on,
                             ghost: false,
                             mark: false,
+                            spots: true,
                         });
                     }
                 } else {
@@ -1256,6 +1259,7 @@ impl App {
                         overhang: overhang_on,
                         ghost: false,
                         mark: false,
+                        spots: true,
                     });
                 }
                 if let Some(c) = &o.cavity {
@@ -1269,6 +1273,7 @@ impl App {
                             overhang: false,
                             ghost: false,
                             mark: false,
+                            spots: false,
                         });
                     }
                 }
@@ -1288,6 +1293,7 @@ impl App {
                                 overhang: false,
                                 ghost: false,
                                 mark: false,
+                                spots: false,
                             });
                         }
                         objects.push(DrawObject {
@@ -1298,24 +1304,54 @@ impl App {
                             overhang: false,
                             ghost: false,
                             mark: false,
+                            spots: false,
                         });
+                    }
+                    // Spots that need holding but where no support could be
+                    // built, nor one placed near enough to hold them, are
+                    // painted bright red on the model's surface, so the curve
+                    // underneath stays visible.
+                    let cache = self.supports.get(&o.id);
+                    for p in cache.map(|s| s.unreachable_at.as_slice()).unwrap_or(&[]) {
+                        spots.push(p.extend(1.2).to_array());
                     }
                     if let Some(s) = self.supports.get(&o.id) {
                         let color = [0.56, 0.62, 0.70, 1.0];
-                        objects.push(DrawObject { mesh_id: s.mesh_id, model: Mat4::IDENTITY, color, selected: false, overhang: false, ghost: false, mark: false });
+                        // Seen from below the plate the raft and the forest of
+                        // pillars would hide the model's underside, which is
+                        // where supports go: the pillars are left out, the raft
+                        // turns almost clear, and each tip shows as a small dot
+                        // where it touches the model. The model stays solid, so
+                        // a dot behind it stays hidden.
+                        let below = self.camera.eye().z < 0.0;
+                        if !below {
+                            objects.push(DrawObject { mesh_id: s.mesh_id, model: Mat4::IDENTITY, color, selected: false, overhang: false, ghost: false, mark: false, spots: false });
+                        }
                         if s.raft_start < s.mesh.t.len() {
-                            // Seen from below the plate the raft would hide the
-                            // model's underside, which is where supports go.
-                            let below = self.camera.eye().z < 0.0;
                             objects.push(DrawObject {
                                 mesh_id: s.raft_id,
                                 model: Mat4::IDENTITY,
-                                color: if below { [color[0], color[1], color[2], 0.22] } else { color },
+                                color: if below { [color[0], color[1], color[2], 0.10] } else { color },
                                 selected: false,
                                 overhang: false,
                                 ghost: below,
                                 mark: false,
+                                spots: false,
                             });
+                        }
+                        if below {
+                            for t in o.world_points().iter().filter(|t| !s.failed_at.iter().any(|m| m.distance(t.pos) < 1e-3)) {
+                                objects.push(DrawObject {
+                                    mesh_id: ISLAND_MESH,
+                                    model: Mat4::from_scale_rotation_translation(Vec3::splat(0.3), glam::Quat::IDENTITY, t.pos),
+                                    color: [0.62, 0.78, 0.95, 1.0],
+                                    selected: false,
+                                    overhang: false,
+                                    ghost: false,
+                                    mark: false,
+                                    spots: false,
+                                });
+                            }
                         }
                     }
                 }
@@ -1339,7 +1375,7 @@ impl App {
                 };
                 let shown = self.island_pick.is_some_and(|(id, rel)| id == r.id && rel.distance(r.rel) < 0.01);
                 let color = [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0, if shown { MARK_ALPHA_SHOWN } else { MARK_ALPHA }];
-                objects.push(DrawObject { mesh_id: r.mesh, model: Mat4::from_translation(r.shift), color, selected: false, overhang: false, ghost: true, mark: true });
+                objects.push(DrawObject { mesh_id: r.mesh, model: Mat4::from_translation(r.shift), color, selected: false, overhang: false, ghost: true, mark: true, spots: false });
             }
         }
         if !preview {
@@ -1402,6 +1438,10 @@ impl App {
             show_bed: true,
             toolpath: if preview && !self.resin() { self.toolpath_range() } else { None },
             feature_mask: self.feature_mask(),
+            spots: {
+                spots.truncate(crate::render::MAX_SPOTS);
+                spots
+            },
         }
     }
 
@@ -1428,6 +1468,10 @@ impl App {
                 let surface = &c.spots[k].surface;
                 let mesh = Mesh { v: surface.iter().flatten().copied().collect(), t: (0..surface.len() as u32).map(|i| [i * 3, i * 3 + 1, i * 3 + 2]).collect(), ..Default::default() };
                 vp.upload_mesh(d.mesh_id, &mesh);
+                continue;
+            }
+            if d.mesh_id == ISLAND_MESH {
+                vp.upload_mesh(ISLAND_MESH, &crate::mesh::make_sphere(Vec3::ZERO, 1.0, 16, 8));
                 continue;
             }
             if d.mesh_id == FUNNEL_MESH {
@@ -1480,6 +1524,9 @@ const PAINT_TAG: u64 = 1 << 62;
 /// The one cylinder every drain hole is drawn with. Its id has a tag bit of its own,
 /// so it can't be mistaken for a model or a painted piece.
 const HOLE_MESH: u64 = 1 << 61;
+
+/// The one ball every support tip seen from below the plate is drawn with, tagged like `HOLE_MESH`.
+const ISLAND_MESH: u64 = 1 << 60;
 
 /// The caps around islands: stronger than the panel's colours, to stand out on a model of any colour.
 const MARK_RED: Color32 = Color32::from_rgb(255, 48, 36);
