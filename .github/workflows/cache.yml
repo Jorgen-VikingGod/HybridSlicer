@@ -80,7 +80,7 @@ jobs:
             libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libxkbcommon-x11-0 libxcb-xkb1
 
       - name: Install cargo-packager
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-packager@${{ env.PACKAGER_VERSION }}
           fallback: cargo-binstall

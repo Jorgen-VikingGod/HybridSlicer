@@ -351,8 +351,8 @@ Front-back (Y)	Vorne-hinten (Y)	Avant-arrière (Y)	Delante-detrás (Y)
 Left-right (X)	Links-rechts (X)	Gauche-droite (X)	Izquierda-derecha (X)
 Top-bottom (Z)	Oben-unten (Z)	Haut-bas (Z)	Arriba-abajo (Z)
 Make several copies	Mehrere Kopien erstellen	Faire plusieurs copies	Hacer varias copias
-Next ▶	Weiter ▶	Suivant ▶	Siguiente ▶
-◀ Previous	◀ Zurück	◀ Précédent	◀ Anterior
+Next →	Weiter →	Suivant →	Siguiente →
+← Previous	← Zurück	← Précédent	← Anterior
 Show this layer	Diese Schicht anzeigen	Afficher cette couche	Mostrar esta capa
 Space between	Abstand dazwischen	Espace entre	Espacio entre
 Shortcut:	Kürzel:	Raccourci :	Atajo:
@@ -592,7 +592,6 @@ Hollowed models can't be merged. Merge first, then hollow.	Ausgehöhlte Modelle 
 Save selection as STL…	Auswahl als STL speichern…	Enregistrer la sélection en STL…	Guardar la selección como STL…
 Select the models to save first.	Wähle zuerst die Modelle zum Speichern aus.	Sélectionnez d'abord les modèles à enregistrer.	Selecciona primero los modelos que quieres guardar.
 Copy	Kopieren	Copier	Copiar
-Surfaces that need supports turn orange, deepening to red where they face straight down. A red dot marks where a part starts in mid-air; it turns dim once a support holds it.	Flächen, die Stützen brauchen, werden orange und tiefrot, wo sie gerade nach unten zeigen. Ein roter Punkt zeigt, wo ein Teil in der Luft beginnt; er wird blass, sobald eine Stütze ihn hält.	Les surfaces qui ont besoin de supports deviennent orange, puis rouge foncé là où elles regardent droit vers le bas. Un point rouge montre où une partie commence dans le vide ; il pâlit dès qu'un support la tient.	Las superficies que necesitan soportes se vuelven naranjas, y rojo intenso donde miran justo hacia abajo. Un punto rojo marca dónde empieza una parte en el aire; se atenúa en cuanto un soporte la sujeta.
 Check for updates at start	Beim Start nach Updates suchen	Rechercher des mises à jour au démarrage	Buscar actualizaciones al iniciar
 Download	Herunterladen	Télécharger	Descargar
 Update to {version}…	Auf {version} aktualisieren…	Mettre à jour vers {version}…	Actualizar a {version}…
@@ -910,6 +909,26 @@ Interlocking depth	Verzahnungstiefe	Profondeur d'imbrication	Profundidad del ent
 How far the beams reach into each side.	Wie weit die Balken in jede Seite reichen.	Jusqu'où les poutres pénètrent de chaque côté.	Cuánto entran las vigas en cada lado.
 Interlocking beam width	Breite der Verzahnungsbalken	Largeur des poutres imbriquées	Ancho de las vigas entrelazadas
 How wide each beam is; it is about as tall as it is wide.	Wie breit jeder Balken ist; er ist etwa so hoch wie breit.	La largeur de chaque poutre ; elle est à peu près aussi haute que large.	El ancho de cada viga; es más o menos tan alta como ancha.
+Select a model to add supports automatically.	Wähle ein Modell aus, um automatisch Stützen hinzuzufügen.	Sélectionnez un modèle pour ajouter des supports automatiquement.	Selecciona un modelo para añadir soportes automáticamente.
+Overhangs	Überhänge	Surplombs	Voladizos
+Surfaces that need supports turn orange, deepening to red where they face straight down.	Flächen, die Stützen brauchen, werden orange, und rot, wo sie gerade nach unten zeigen.	Les surfaces qui ont besoin de supports deviennent orange, puis rouges là où elles regardent droit vers le bas.	Las superficies que necesitan soportes se vuelven naranjas, y rojas donde miran directamente hacia abajo.
+Islands	Inseln	Îlots	Islas
+Parts that start in mid-air get a red cap around their start, or an orange one when they are small. The cap goes away once a support holds the part.	Teile, die in der Luft beginnen, bekommen eine rote Kappe um ihren Anfang, eine orange, wenn sie klein sind. Die Kappe verschwindet, sobald eine Stütze das Teil hält.	Les parties qui commencent dans le vide reçoivent un capuchon rouge autour de leur départ, ou orange si elles sont petites. Le capuchon disparaît dès qu'un support tient la partie.	Las partes que empiezan en el aire reciben una tapa roja alrededor de su comienzo, o naranja si son pequeñas. La tapa desaparece en cuanto un soporte sujeta la parte.
+Looking for islands…	Inseln werden gesucht …	Recherche des îlots…	Buscando islas…
+No islands need support	Keine Insel braucht eine Stütze	Aucun îlot n'a besoin de support	Ninguna isla necesita soporte
+1 island needs support	1 Insel braucht eine Stütze	1 îlot a besoin de support	1 isla necesita soporte
+{n} islands need support	{n} Inseln brauchen Stützen	{n} îlots ont besoin de support	{n} islas necesitan soporte
+Height {z} mm · {area} mm²	Höhe {z} mm · {area} mm²	Hauteur {z} mm · {area} mm²	Altura {z} mm · {area} mm²
+Add support	Stütze hinzufügen	Ajouter un support	Añadir soporte
+A support at this island's lowest point, with the usual ring around it	Eine Stütze am tiefsten Punkt dieser Insel, mit dem üblichen Ring darum	Un support au point le plus bas de cet îlot, avec l'anneau habituel autour	Un soporte en el punto más bajo de esta isla, con el anillo habitual alrededor
+Support all	Alle stützen	Tout supporter	Soportar todas
+A support with its ring under every island in the list	Eine Stütze mit Ring unter jeder Insel in der Liste	Un support avec son anneau sous chaque îlot de la liste	Un soporte con su anillo bajo cada isla de la lista
+Ignore	Ignorieren	Ignorer	Ignorar
+Leave this island out of the list until you close the support tool	Diese Insel bis zum Schließen des Stützenwerkzeugs nicht mehr auflisten	Retirer cet îlot de la liste jusqu'à la fermeture de l'outil de supports	Quitar esta isla de la lista hasta cerrar la herramienta de soportes
+Show specks	Krümel zeigen	Afficher les miettes	Mostrar motas
+Also list islands smaller than 0.15 mm². Often just the tip of a support; resin may hold them.	Auch Inseln unter 0,15 mm² auflisten. Oft nur die Spitze einer Stütze; das Harz hält sie vielleicht.	Lister aussi les îlots de moins de 0,15 mm². Souvent juste la pointe d'un support ; la résine peut les tenir.	Listar también las islas de menos de 0,15 mm². A menudo solo la punta de un soporte; la resina puede sostenerlas.
+Click: add a support · Shift+click: remove	Klick: Stütze hinzufügen · Umschalt+Klick: entfernen	Clic : ajouter un support · Maj+clic : retirer	Clic: añadir un soporte · Mayús+clic: quitar
+Held {n} islands with {tips} supports.	{n} Inseln mit {tips} Stützen gehalten.	{n} îlots tenus par {tips} supports.	{n} islas sujetas con {tips} soportes.
 Drain hole shape	Form des Ablaufloches	Forme du trou de drainage	Forma del agujero de drenaje
 Oval holes are longer up the slope of the surface: they let more resin out without being wider. A funnel is wider where it opens, like a countersunk screw hole, which makes it easier to fill with a plug.	Ovale Löcher sind entlang der Neigung der Fläche länger: Sie lassen mehr Harz heraus, ohne breiter zu sein. Ein Trichter ist an der Öffnung weiter, wie ein Senkloch für eine Schraube, und lässt sich so leichter mit einem Stopfen schließen.	Les trous ovales sont plus longs dans le sens de la pente de la surface : ils laissent sortir plus de résine sans être plus larges. Un entonnoir est plus large à l'ouverture, comme un trou fraisé pour une vis, ce qui le rend plus facile à boucher.	Los agujeros ovalados son más largos en el sentido de la pendiente de la superficie: dejan salir más resina sin ser más anchos. Un embudo es más ancho donde se abre, como un agujero avellanado para un tornillo, y así es más fácil de tapar.
 Round	Rund	Rond	Redondo

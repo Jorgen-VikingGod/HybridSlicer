@@ -161,11 +161,10 @@ impl<'a> Writer<'a> {
         }
         let mut wipe = Vec::new();
         let want = pr.wipe_on_retract as f64;
-        if want > 0.0 && self.wipe_trail.len() >= 2 {
+        if let Some((&last, before)) = self.wipe_trail.split_last().filter(|_| want > 0.0) {
             let mut left = want;
-            let mut cur = *self.wipe_trail.last().unwrap();
-            for i in (0..self.wipe_trail.len() - 1).rev() {
-                let q = self.wipe_trail[i];
+            let mut cur = last;
+            for &q in before.iter().rev() {
                 let d = cur.distance(q);
                 if d >= left {
                     wipe.push(cur.lerp(q, left / d.max(1e-9)));

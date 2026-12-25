@@ -110,7 +110,7 @@ jobs:
       - name: Install cargo-packager
         # A ready-made program (cargo-binstall, from cargo-quickinstall's signed builds) instead
         # of compiling it for minutes.
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-packager@${{ env.PACKAGER_VERSION }}
           fallback: cargo-binstall
@@ -129,7 +129,7 @@ jobs:
 
       - name: Set up Windows signing
         if: runner.os == 'Windows'
-        uses: storytold/craft-common-actions/actions/setup-windows-signing@ab33d09eb84e3925c847087eb9a1cfb592f94da3 # main, 2026-11-19
+        uses: storytold/craft-common-actions/actions/setup-windows-signing@ba64bd016780c46d7f17fdc0538b19d5e443f6ab # main, 2026-11-19
         with:
           product-name: HybridSlicer
 
@@ -149,7 +149,7 @@ jobs:
 
       - name: Import the macOS signing certificate
         if: runner.os == 'macOS'
-        uses: storytold/craft-common-actions/actions/import-macos-certificate@ab33d09eb84e3925c847087eb9a1cfb592f94da3 # main, 2026-11-19
+        uses: storytold/craft-common-actions/actions/import-macos-certificate@ba64bd016780c46d7f17fdc0538b19d5e443f6ab # main, 2026-11-19
         with:
           certificate: ${{ secrets.APPLE_CERTIFICATE }}
           certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -341,7 +341,7 @@ jobs:
 
       - name: Import the Linux signing key
         id: key
-        uses: storytold/craft-common-actions/actions/import-signing-key@ab33d09eb84e3925c847087eb9a1cfb592f94da3 # main, 2026-11-19
+        uses: storytold/craft-common-actions/actions/import-signing-key@ba64bd016780c46d7f17fdc0538b19d5e443f6ab # main, 2026-11-19
         with:
           key: ${{ secrets.LINUX_SIGNING_KEY }}
 

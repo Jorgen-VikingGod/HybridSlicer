@@ -810,12 +810,12 @@ impl App {
         use crate::render::{push_line, DrawObject};
         for s in self.plugin_shapes.values() {
             for (id, _, c) in &s.meshes {
-                objects.push(DrawObject { mesh_id: *id, model: glam::Mat4::IDENTITY, color: *c, selected: false, overhang: false, ghost: c[3] < 1.0, spots: false });
+                objects.push(DrawObject { mesh_id: *id, model: glam::Mat4::IDENTITY, color: *c, selected: false, overhang: false, ghost: c[3] < 1.0, mark: false, spots: false });
             }
             for h in &s.highlights {
                 // Only while the model is the one it was made for.
                 if let Some(o) = self.plate().objects.iter().find(|o| o.id == h.object && o.mesh_id == h.mesh_of && o.visible) {
-                    objects.push(DrawObject { mesh_id: h.id, model: o.matrix(), color: h.color, selected: false, overhang: false, ghost: false, spots: false });
+                    objects.push(DrawObject { mesh_id: h.id, model: o.matrix(), color: h.color, selected: false, overhang: false, ghost: false, mark: false, spots: false });
                 }
             }
             for (pts, c, closed) in &s.overlay.lines {

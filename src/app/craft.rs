@@ -254,6 +254,19 @@ mod tests {
     }
 
     #[test]
+    fn the_interface_font_has_every_character_of_the_texts() {
+        // A character the font lacks shows as an empty box, as ◀ and ▶ did.
+        let ctx = egui::Context::default();
+        ctx.set_fonts(craft_ui::fonts::UiFonts::new(&craft_ui::fonts::I18nScripts).stack().flat_definitions());
+        ctx.run_ui(Default::default(), |_| ()).textures_delta.clear();
+        let font = egui::FontId::proportional(13.0);
+        let has = |c: char| ctx.fonts_mut(|f| f.has_glyph(&font, c));
+        assert!(!has('▶'), "the check sees a missing character");
+        let missing: std::collections::BTreeSet<char> = include_str!("../i18n/translations.tsv").chars().filter(|c| !c.is_whitespace() && !has(*c)).collect();
+        assert!(missing.is_empty(), "the font has no {missing:?}");
+    }
+
+    #[test]
     fn every_entry_of_the_bar_has_a_command() {
         use craft_menu::{Item, Menu};
         let bar = MenuBar::new(vec![Menu::new("File", vec![

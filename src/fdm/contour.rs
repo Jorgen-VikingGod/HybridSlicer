@@ -131,10 +131,10 @@ fn contour_path(path: &mut ExPath, ctx: &Ctx) -> bool {
             let on_xy = (b - a).perp_dot(p - a).abs() / a.distance(p).max(1e-9) < 1e-4;
             let on_z = (db - (da + (d - da) * t)).abs() < 1e-4;
             if on_xy && on_z && (0.0..=1.0).contains(&t) {
-                *pts.last_mut().unwrap() = p;
-                *dz.last_mut().unwrap() = d;
-                *seg_of.last_mut().unwrap() = seg;
-                return;
+                pts.pop();
+                dz.pop();
+                seg_of.pop();
+                orig.pop();
             }
         }
         pts.push(p);
