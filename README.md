@@ -210,7 +210,7 @@ once with `sudo sed -i 's#github.io/HybridSliceCraft#github.io/HybridSlicer#' /e
 The Flatpak file installs with:
 
 ```bash
-flatpak install --user HybridSlicer-0.35.0-x86_64.flatpak
+flatpak install --user HybridSlicer-0.36.0-x86_64.flatpak
 ```
 
 **Updates.** At start the program asks GitHub once for the newest release (nothing else is sent; *Help ›
