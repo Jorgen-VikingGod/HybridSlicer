@@ -955,8 +955,9 @@ struct Pillar {
     neck: f32,
 }
 
-/// A pillar's radius at its foot. Tall pillars sway and bend in the peel, so
-/// from 20 mm up they get thicker, up to half as thick again at 50 mm.
+/// A pillar's radius at its foot when nothing ties it to a neighbour. Tall
+/// pillars standing alone sway and bend in the peel, so from 20 mm up they get
+/// thicker, up to half as thick again at 50 mm.
 pub fn pillar_radius(shaft_r: f32, height: f32) -> f32 {
     shaft_r * (1.0 + ((height - 20.0) / 60.0).clamp(0.0, 0.5))
 }
@@ -968,8 +969,8 @@ const CLEARANCE: f32 = 0.5;
 const MAX_BRANCHES: u32 = 5;
 /// How much thicker a pillar gets for each head it carries beyond its own,
 /// as a share of its shaft, up to `MOST_THICKER`.
-const THICKER_PER_HEAD: f32 = 0.2;
-const MOST_THICKER: f32 = 1.6;
+const THICKER_PER_HEAD: f32 = 0.1;
+const MOST_THICKER: f32 = 1.3;
 /// Pillars at least this tall are braced.
 const BRACE_FROM: f32 = 10.0;
 /// How far apart two pillars may stand to be braced together.
@@ -999,7 +1000,8 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
         // Kept sizes stay as they are; the settings' sizes grow with the model.
         let s = t.size.unwrap_or_else(|| {
             let s = SupportSize::of(p);
-            SupportSize { tip_diameter: s.tip_diameter * (1.0 + (grow - 1.0) * 0.5), pillar_diameter: s.pillar_diameter * grow, base_diameter: s.base_diameter * grow, ..s }
+            let half = 1.0 + (grow - 1.0) * 0.5;
+            SupportSize { tip_diameter: s.tip_diameter * half, pillar_diameter: s.pillar_diameter * half, base_diameter: s.base_diameter * grow, ..s }
         });
         let thick = if t.tooth { TOOTH_THICKER } else { 1.0 };
         // Under a finger, a sword or an antenna the tip is no wider than the
@@ -1244,9 +1246,9 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
         s.pillars += 1;
     }
 
-    // The pillars, now that each knows what it carries: from the head's joint
-    // to the pillar's top if they differ, then down to the plate, thicker for
-    // every head it holds as long as that stays clear of the model.
+    // Each pillar, now that it knows what it carries: a branch from the head's
+    // joint to the pillar's top if they differ, and a shaft thicker for every
+    // head it holds as long as that stays clear of the model.
     for pil in pillars.iter_mut() {
         let top = pil.xy.extend(pil.top);
         if pil.head.distance(top) > 1e-3 {
@@ -1258,19 +1260,13 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
         let grow = if grow > 1.0 && drops_clear(top, pil.shaft * grow) { grow } else { 1.0 };
         pil.shaft *= grow;
         pil.neck *= grow;
-        let foot = Vec3::new(top.x, top.y, base_z);
-        let foot_r = pillar_radius(pil.shaft, top.z - base_z);
-        out.append(&make_frustum(top, foot, pil.neck, foot_r, sides));
-        if !p.raft {
-            // Flared foot so it grips the build plate.
-            let flare = Vec3::new(top.x, top.y, (0.8f32).min(top.z));
-            out.append(&make_frustum(foot, flare, pil.base.max(foot_r * 1.5), foot_r, 14));
-        }
-        pil.radius = foot_r;
     }
 
     // Cross-bracing keeps tall pillars from swaying in the peel.
     let tall: Vec<bool> = pillars.iter().map(|pil| pil.top - pil.bottom >= BRACE_FROM).collect();
+    // Pillars tied to a neighbour or propped by a kickstand: the ties keep them
+    // from swaying, so they stay as thick as their shaft all the way down.
+    let mut held = vec![false; pillars.len()];
     let mut kick_feet: Vec<(Vec2, f32)> = Vec::new();
     let zigzag = |out: &mut Mesh, s: &mut Structure, i: usize, j: usize| -> bool {
         let d = pillars[i].xy.distance(pillars[j].xy);
@@ -1314,7 +1310,10 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
                 let Some((j, _)) = nearest else { continue };
                 used[i] += 1;
                 used[j] += 1;
-                zigzag(&mut out, &mut s, i, j);
+                if zigzag(&mut out, &mut s, i, j) {
+                    held[i] = true;
+                    held[j] = true;
+                }
             }
         }
         Bracing::Full => {
@@ -1344,6 +1343,8 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
             let mut tied: Vec<Vec<Vec2>> = vec![Vec::new(); pillars.len()];
             for (i, j) in ties {
                 if zigzag(&mut out, &mut s, i, j) {
+                    held[i] = true;
+                    held[j] = true;
                     tied[i].push((pillars[j].xy - pillars[i].xy).normalize());
                     tied[j].push((pillars[i].xy - pillars[j].xy).normalize());
                 }
@@ -1378,11 +1379,27 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
                         }
                         kick_feet.push((foot.truncate(), strut_r * 1.5));
                         s.kickstands += 1;
+                        held[i] = true;
                     }
                     None => s.unbraced += 1,
                 }
             }
         }
+    }
+
+    // The shafts down to the plate. One standing on its own gets thicker
+    // towards its foot when it is tall, so it doesn't sway in the peel.
+    for (pil, &held) in pillars.iter_mut().zip(&held) {
+        let top = pil.xy.extend(pil.top);
+        let foot = Vec3::new(top.x, top.y, base_z);
+        let foot_r = if held { pil.shaft } else { pillar_radius(pil.shaft, top.z - base_z) };
+        out.append(&make_frustum(top, foot, pil.neck, foot_r, sides));
+        if !p.raft {
+            // Flared foot so it grips the build plate.
+            let flare = Vec3::new(top.x, top.y, (0.8f32).min(top.z));
+            out.append(&make_frustum(foot, flare, pil.base.max(foot_r * 1.5), foot_r, 14));
+        }
+        pil.radius = foot_r;
     }
 
     s.raft_start = out.t.len();
@@ -2140,6 +2157,32 @@ mod tests {
     }
 
     #[test]
+    fn braced_pillars_stay_slim_down_to_the_plate() {
+        // A bar 40 mm up held by two supports 14 mm apart: too far to share a
+        // pillar, close enough to be braced together.
+        let m = make_box(Vec3::new(30.0, 6.0, 4.0)).transformed(&Mat4::from_translation(Vec3::new(30.0, 42.0, 40.0)));
+        let heads = [Vec2::new(38.0, 45.0), Vec2::new(52.0, 45.0)];
+        let targets: Vec<Target> = heads.iter().map(|xy| Target { pos: xy.extend(40.0), normal: -Vec3::Z, critical: false, size: None, tooth: false }).collect();
+        // Widest the support gets just above the foot, around each head.
+        let foot = |q: &ResinProcess| {
+            let s = build_structure(&targets, &m, q);
+            heads.iter().map(|xy| s.mesh.v.iter().filter(|v| (v.z - 1.0).abs() < 0.8 && v.truncate().distance(*xy) < 3.0).map(|v| v.truncate().distance(*xy)).fold(0.0f32, f32::max)).fold(0.0f32, f32::max)
+        };
+        let base = ResinProcess { raft: false, base_diameter: 0.0, support_auto_size: false, ..proc() };
+        let shaft = base.pillar_diameter * 0.5;
+        let braced = ResinProcess { bracing: Bracing::Light, ..base.clone() };
+        let alone = ResinProcess { bracing: Bracing::Off, ..base.clone() };
+        let s = build_structure(&targets, &m, &braced);
+        assert_eq!(s.pillars, 2);
+        assert!(s.braces > 0, "the two pillars are braced");
+        let (b, a) = (foot(&braced), foot(&alone));
+        // Braced, the shaft is as set down to the plate; alone, a pillar this
+        // tall is a quarter thicker or more at its foot.
+        assert!((b - shaft).abs() < 0.02, "braced foot {b}, shaft {shaft}");
+        assert!(a > shaft * 1.25 && a <= pillar_radius(shaft, 40.0) + 1e-3, "lone foot {a}, shaft {shaft}");
+    }
+
+    #[test]
     fn sphere_gets_its_lowest_point() {
         let m = make_sphere(Vec3::new(30.0, 30.0, 15.0), 10.0, 32, 16);
         let points = find_points(&m, &proc());
@@ -2349,7 +2392,9 @@ mod tests {
         };
         let raftless = ResinProcess { raft: false, ..p.clone() };
         let (rs, rb) = (under(&small, &raftless), under(&big, &raftless));
-        assert!(rs > 0.3 && (rb / rs - f).abs() < 0.05, "{rs} small, {rb} big, factor {f}");
+        // Pillars grow half as much as the model's factor, like the tips.
+        let half = 1.0 + (f - 1.0) * 0.5;
+        assert!(rs > 0.3 && (rb / rs - half).abs() < 0.05, "{rs} small, {rb} big, factor {f}");
         // Turned off, both are as set.
         let off = ResinProcess { support_auto_size: false, ..raftless };
         assert!((under(&big, &off) - rs).abs() < 1e-3);
@@ -2495,5 +2540,6 @@ mod tests {
         assert_eq!(s.landed_on_model, 1);
     }
 }
+
 
 
