@@ -578,7 +578,7 @@ A closed hollow traps liquid resin, so add **drain holes**:
   - **Shape**: *Round*; *Oval*, as wide as the size and **Length** long up the slope of the surface (on a level face, front to back), which lets more resin out without being wider; or *Funnel*, round and wider where it opens (**Opening**), narrowing at 45 degrees to the hole size like a countersunk screw hole, so a plug sits in it more easily.
   - **Depth**: how far the hole reaches into the model. It only has to get through the wall. *Automatic* (0) goes half the model's smallest side deep, from 3 to 40 mm.
   - **Apply to these holes** gives the holes already on the selected model the settings shown.
-- Each hole shows as a dark opening on the model, as deep as it is cut. In the **Preview** you see it in the cut at the current layer too.
+- Each hole shows as a dark opening on the model, as deep as it is cut. While you place holes by hand, a red ring also marks each one, seen through the model. In the **Preview** you see it in the cut at the current layer too.
 
 **Hint:** the *cut view* (see below) shows the inside so you can check the wall; if the model changes size, hollow it again to keep walls right.
 

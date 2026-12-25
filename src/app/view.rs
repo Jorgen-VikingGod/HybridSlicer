@@ -850,7 +850,10 @@ impl App {
                         }
                     }
                 }
-                for h in &o.holes {
+                // The ring drawn over everything marks each hole only while
+                // placing them; otherwise the hole shows as a dark shaft in
+                // the model.
+                for h in o.holes.iter().filter(|_| self.tool == Tool::DrainHole) {
                     if let Some(p) = self.to_screen(rect, m.transform_point3(Vec3::from(h.pos))) {
                         let px = (h.diameter.max(h.opening) * 0.5) / (self.camera.dist * 2.0 * 16f32.to_radians().tan()) * rect.height();
                         painter.circle(p, px.max(3.0), Color32::from_rgba_unmultiplied(232, 84, 76, 70), Stroke::new(1.5, ui_red()));
