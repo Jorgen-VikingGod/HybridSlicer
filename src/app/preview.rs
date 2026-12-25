@@ -328,7 +328,7 @@ impl App {
                     Pos2::new(shown.left() + isl.bbox[2] as f32 / w * shown.width(), shown.top() + isl.bbox[3] as f32 / h * shown.height()),
                 )
                 .expand(3.0);
-                let color = match crate::resin::IslandSeverity::of(isl.area_px as f32 * spec.pixel_area_mm2() as f32) {
+                let color = match crate::resin::IslandSeverity::of(isl.grown_px as f32 * spec.pixel_area_mm2() as f32) {
                     crate::resin::IslandSeverity::Critical => ui_red(),
                     crate::resin::IslandSeverity::Minor => ui_yellow(),
                     crate::resin::IslandSeverity::Speck => CANVAS_DIM,

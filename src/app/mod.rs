@@ -249,13 +249,22 @@ pub struct SupportCache {
     pub skipped: usize,
 }
 
-/// The island starts found for one object. Sliding an object across the
-/// plate doesn't change them, so they are kept relative to its position
-/// sideways and only found again when its shape, turn, size or height changes.
+/// The parts of one object that start in mid-air, kept relative to its
+/// position sideways. They are found again when its shape, turn, size or place,
+/// the layer height or the printer's pixels change.
 #[derive(Clone)]
 pub struct IslandCache {
     pub key: String,
-    pub starts: Vec<Vec3>,
+    pub spots: Vec<crate::resin::supports::IslandSpot>,
+    /// The id each spot's coloured surface is drawn with, one per spot.
+    pub mesh_ids: Vec<u64>,
+}
+
+/// Islands still being looked for, away from the window so a large model
+/// doesn't hold it up.
+pub struct IslandJob {
+    pub key: String,
+    pub rx: Receiver<Vec<crate::resin::supports::IslandSpot>>,
 }
 
 /// Dragging a move, turn or size handle.
@@ -373,9 +382,20 @@ pub struct App {
     pub layer_pan: egui::Vec2,
 
     pub supports: AHashMap<u64, SupportCache>,
-    /// Where each object's parts start in mid-air, for "Highlight overhangs"
-    /// (see `App::refresh_islands`).
+    /// Where each object's parts start in mid-air, for the support tool
+    /// (see `App::refresh_islands`), and the ones still being looked for.
     pub islands: AHashMap<u64, IslandCache>,
+    pub island_jobs: AHashMap<u64, IslandJob>,
+    /// The support tool's *Islands* and *Show specks* switches.
+    pub show_islands: bool,
+    pub show_specks: bool,
+    /// Islands the person chose to ignore, by object and lowest point relative
+    /// to the object's place. Forgotten when the support tool closes.
+    pub island_ignored: Vec<(u64, Vec3)>,
+    /// The island the navigator shows, and its place in the list, which the
+    /// next one takes over once it is held.
+    pub island_pick: Option<(u64, Vec3)>,
+    pub island_pos: usize,
     /// The settings each object's automatic supports were last placed with
     /// (`supports::placement_key`), so the panel can say when they no longer match.
     pub support_placed_with: AHashMap<u64, [f32; 6]>,
@@ -629,6 +649,12 @@ impl App {
             layer_pan: egui::Vec2::ZERO,
             supports: AHashMap::new(),
             islands: AHashMap::new(),
+            island_jobs: AHashMap::new(),
+            show_islands: true,
+            show_specks: false,
+            island_ignored: Vec::new(),
+            island_pick: None,
+            island_pos: 0,
             support_placed_with: AHashMap::new(),
             toasts: Vec::new(),
             dialogs: {

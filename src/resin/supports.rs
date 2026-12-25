@@ -1,14 +1,15 @@
 //! Resin supports: finding where the model needs holding, and building the
 //! heads, pillars, branches, braces and raft that hold it.
 
+use super::skin::{rounded_skin, Row, SkinBox};
 use crate::geom;
 use crate::mesh::{make_frustum, make_sphere, Bvh, Mesh};
-use crate::profiles::{Bracing, RaftType, ResinProcess};
+use crate::profiles::{Bracing, RaftType, ResinPrinter, ResinProcess};
 use glam::{DVec2, Vec2, Vec3};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::raster::{find_islands, raster_cpu, IslandInfo, RasterSpec};
+use super::raster::{drop_flickers, find_islands, raster_cpu_with, IslandInfo, RasterSpec, Scratch};
 use crate::slicing::{plane_segments, PlaneBuckets};
 
 /// Where a support touches the model. Stored in the object's own coordinates
@@ -308,92 +309,679 @@ pub fn island_cell(mesh: &Mesh) -> f32 {
     0.1f32.max(mn.distance(mx) / 1500.0)
 }
 
+/// The pixels the support tool looks at a model with.
+#[derive(Clone, Copy, Debug)]
+pub struct SpotGrid {
+    /// How wide and deep one is (mm).
+    pub cell: Vec2,
+    /// Edge smoothing samples in one.
+    pub samples: u32,
+}
+
+/// Square pixels without edge smoothing.
+impl From<f32> for SpotGrid {
+    fn from(cell: f32) -> Self {
+        SpotGrid { cell: Vec2::splat(cell), samples: 1 }
+    }
+}
+
+/// The pixels for the support tool: the printer's own, drawn the way the print will be, so both
+/// see the same parts and the same gaps beside them. A little coarser on large models and for
+/// very fine screens, to stay quick.
+pub fn spot_grid(mesh: &Mesh, printer: &ResinPrinter, p: &ResinProcess) -> SpotGrid {
+    let (mn, mx) = mesh.bounds();
+    let pixel = Vec2::new(printer.size_x / printer.res_x.max(1) as f32, printer.size_y / printer.res_y.max(1) as f32).max(Vec2::splat(1e-3));
+    let side = pixel.max_element();
+    let scale = side.clamp(0.018, 0.1).max(mn.distance(mx) / 3500.0) / side;
+    // Within a rounding error of the printer's own means the printer's own.
+    let scale = if (scale - 1.0).abs() < 1e-4 { 1.0 } else { scale };
+    SpotGrid { cell: pixel * scale, samples: p.aa_samples(printer) }
+}
+
 /// Where each part of the model starts in mid-air, with nothing beneath it:
 /// its lowest point and the way the surface faces there. Each of these
 /// would fall off without a support. `cell` is the size of one step, both
 /// across and up: smaller finds smaller parts but takes longer.
 pub fn island_starts(mesh: &Mesh, cell: f32) -> Vec<(Vec3, Vec3)> {
-    let mut starts = Vec::new();
-    if mesh.is_empty() {
-        return starts;
+    island_scan(mesh, cell.into(), cell, cell, false).found.into_iter().map(|f| (f.low, f.normal)).collect()
+}
+
+/// How far above where a part starts the support tool still counts a tip as
+/// holding it: its first few layers, at least this many mm.
+const FIRST_LAYERS_MM: f32 = 0.5;
+/// The same as a number of layers, for coarse layer steps.
+const FIRST_LAYERS: f32 = 5.0;
+
+/// One part that starts in mid-air, as the support tool shows it: where a
+/// support goes, how big its first layer is, and the band of first layers a
+/// tip has to land on to hold it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IslandSpot {
+    /// Its lowest point, where a support goes.
+    pub low: Vec3,
+    /// The way the surface faces at `low`.
+    pub normal: Vec3,
+    /// Area of its first layer, in mm².
+    pub area_mm2: f32,
+    /// The largest area it reaches in its first `SIZE_MM` before it joins
+    /// another part. Tells how much hangs there: the first layer of a round or
+    /// pointed part is tiny however big the part is.
+    pub size_mm2: f32,
+    /// Its first layer seen from above, a little wider all round, as
+    /// rectangles (x0, y0, x1, y1) in mm on the plate.
+    pub outline: Vec<[f32; 4]>,
+    /// Bottom and top of its first layers, in mm.
+    pub z0: f32,
+    pub z1: f32,
+    /// A thin, rounded body around its first layers for the 3D view, about
+    /// `SHELL_OUT` wider than the part. Empty in a copy from `placed`.
+    pub surface: Vec<[Vec3; 3]>,
+    /// The middle of its cap, for pointing the camera at it.
+    pub mid: Vec3,
+    /// How much of the cap shows from each of `view_turns`, 0 to 1.
+    pub clear: Vec<f32>,
+    /// The part's own shape in its first layers, and how far it was moved since.
+    body: std::sync::Arc<IslandBody>,
+    shift: Vec3,
+}
+
+/// An island's own shape in its first layers, to tell it from a part close beside it.
+#[derive(Debug, PartialEq)]
+struct IslandBody {
+    low: Vec3,
+    /// Bottom of the first layer and the height of each.
+    base: f32,
+    step: f32,
+    cell: f32,
+    /// Each layer's rectangles (x0, y0, x1, y1), one per run of pixels.
+    layers: Vec<Vec<[f32; 4]>>,
+}
+
+impl IslandBody {
+    /// Whether `p`, a point on the model's surface, is on this part.
+    fn has(&self, p: Vec3) -> bool {
+        // The surface may be a pixel off the layer's shape.
+        let off = self.cell + 0.05;
+        if p.distance(self.low) < off {
+            return true;
+        }
+        // A flat underside at this height only shows in the layer above.
+        let upto = (((p.z - self.base) / self.step).max(0.0) as usize + 2).min(self.layers.len());
+        self.layers[..upto].iter().flatten().any(|r| p.x >= r[0] - off && p.x <= r[2] + off && p.y >= r[1] - off && p.y <= r[3] + off)
     }
-    let (mn, mx) = mesh.bounds();
-    let cell = cell.max(0.02);
+}
+
+/// The directions an island may be looked at from, as the camera's turn and
+/// tilt: all the way round, from a little below and from further below.
+pub fn view_turns() -> impl Iterator<Item = (f32, f32)> {
+    [-0.2f32, -0.5, -0.9].into_iter().flat_map(|pitch| (0..24).map(move |k| (k as f32 * std::f32::consts::TAU / 24.0, pitch)))
+}
+
+/// How much of a cap shows from each of `view_turns`, with the model in the way.
+fn cap_views(cap: &[[Vec3; 3]], bvh: &Bvh) -> Vec<f32> {
+    // As far as the camera stands back from an island, and a little more.
+    const FAR: f32 = 40.0;
+    let every = cap.len() / 30 + 1;
+    view_turns()
+        .map(|(yaw, pitch)| {
+            let to_eye = Vec3::new(pitch.cos() * yaw.sin(), -pitch.cos() * yaw.cos(), pitch.sin());
+            let (mut all, mut seen) = (0.0, 0.0);
+            for t in cap.iter().step_by(every) {
+                let size = (t[1] - t[0]).cross(t[2] - t[0]).dot(to_eye);
+                if size <= 0.0 {
+                    continue;
+                }
+                all += size;
+                if !bvh.blocked((t[0] + t[1] + t[2]) / 3.0, to_eye, FAR) {
+                    seen += size;
+                }
+            }
+            if all > 0.0 { seen / all } else { 0.0 }
+        })
+        .collect()
+}
+
+impl IslandSpot {
+    pub fn severity(&self) -> super::IslandSeverity {
+        super::IslandSeverity::of(self.size_mm2)
+    }
+
+    /// Whether a support tip at `tip`, on the model's surface, holds this part's first layers.
+    /// One on another part close beside it doesn't.
+    pub fn held_by(&self, tip: Vec3) -> bool {
+        // A quick look first; the part's own shape decides.
+        let reach = 0.3;
+        tip.z >= self.z0 - reach
+            && tip.z <= self.z1
+            && self.outline.iter().any(|r| tip.x >= r[0] - reach && tip.x <= r[2] + reach && tip.y >= r[1] - reach && tip.y <= r[3] + reach)
+            && self.body.has(tip - self.shift)
+    }
+
+    /// The same part with the model moved by `d`.
+    pub fn moved(&self, d: Vec3) -> IslandSpot {
+        IslandSpot { surface: self.surface.iter().map(|t| t.map(|v| v + d)).collect(), ..self.placed(d) }
+    }
+
+    /// The same part with the model moved by `d`, without its cap, which can be large.
+    pub fn placed(&self, d: Vec3) -> IslandSpot {
+        IslandSpot {
+            low: self.low + d,
+            normal: self.normal,
+            area_mm2: self.area_mm2,
+            size_mm2: self.size_mm2,
+            outline: self.outline.iter().map(|r| [r[0] + d.x, r[1] + d.y, r[2] + d.x, r[3] + d.y]).collect(),
+            z0: self.z0 + d.z,
+            z1: self.z1 + d.z,
+            surface: Vec::new(),
+            mid: self.mid + d,
+            clear: self.clear.clone(),
+            body: self.body.clone(),
+            shift: self.shift + d,
+        }
+    }
+
+    /// The camera's turn and tilt that show the cap well, turning as little
+    /// as possible from `yaw`.
+    pub fn best_view(&self, yaw: f32) -> (f32, f32) {
+        use std::f32::consts::{PI, TAU};
+        let turn = |to: f32| (to - yaw + PI).rem_euclid(TAU) - PI;
+        // Mostly clear is good enough: a small gain isn't worth a big turn.
+        let worth = |(to, pitch): (f32, f32), clear: f32| clear.min(0.9) - 0.25 * turn(to).abs() / PI - 0.15 * (-0.2 - pitch);
+        view_turns()
+            .zip(&self.clear)
+            .filter(|(_, c)| **c > 0.0)
+            .max_by(|a, b| worth(a.0, *a.1).total_cmp(&worth(b.0, *b.1)))
+            .map_or((yaw, -0.2), |((to, pitch), _)| (yaw + turn(to), pitch))
+    }
+}
+
+/// Every part of the model that starts in mid-air, for the support tool.
+/// `grid` is the pixels across (`spot_grid`), `step` the step up: the print's layer height
+/// finds the same parts the finished print would have.
+pub fn island_spots(mesh: &Mesh, grid: impl Into<SpotGrid>, step: f32) -> Vec<IslandSpot> {
+    let grid = grid.into();
+    let (scan, bvh) = rayon::join(|| island_scan(mesh, grid, step, LOW_REACH_MM, true), || Bvh::quick(mesh));
+    let band = (step * FIRST_LAYERS).max(FIRST_LAYERS_MM);
+    let grow = (0.3 / scan.cell).ceil().max(Vec2::ONE).as_uvec2();
+    let spots = scan.found
+        .par_iter()
+        .map(|f| {
+            let rows = island_rows(&scan.spans[f.layer], f.layer.checked_sub(1).map(|k| scan.spans[k].as_slice()), &f.info);
+            let mut outline = outline_rects(&rows, f.info.bbox[1], grow, &scan);
+            // The lowest point itself is always inside, so a support there holds it.
+            let g = grow.as_vec2() * scan.cell;
+            outline.push([f.low.x - g.x, f.low.y - g.y, f.low.x + g.x, f.low.y + g.y]);
+            let bottom = scan.zs[f.layer] as f32 - scan.step * 0.5;
+            let z0 = f.low.z.min(bottom);
+            let z1 = bottom + band;
+            let area_mm2 = f.info.area_px as f32 * scan.cell.element_product();
+            let free = free_part(&scan, f, &rows);
+            let surface = island_cap(&scan, f, &free, (2.0 * area_mm2.sqrt()).max(CAP_REACH), z0);
+            let (lo, hi) = surface.iter().flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+            let layers = free.layers.iter().take((band / scan.step).ceil() as usize + 1);
+            let body = IslandBody {
+                low: f.low,
+                base: bottom,
+                step: scan.step,
+                cell: scan.cell.max_element(),
+                layers: layers
+                    .map(|part| {
+                        part.iter()
+                            .map(|(y, s)| {
+                                // Rows count down from the top.
+                                let y1 = scan.origin.y + (scan.height as f32 - *y as f32) * scan.cell.y;
+                                [scan.origin.x + s.0 as f32 * scan.cell.x, y1 - scan.cell.y, scan.origin.x + s.1 as f32 * scan.cell.x, y1]
+                            })
+                            .collect()
+                    })
+                    .collect(),
+            };
+            IslandSpot {
+                low: f.low,
+                normal: f.normal,
+                area_mm2,
+                size_mm2: free.size_mm2,
+                mid: if surface.is_empty() { f.low } else { (lo + hi) * 0.5 },
+                outline,
+                z0,
+                z1,
+                clear: cap_views(&surface, &bvh),
+                body: std::sync::Arc::new(body),
+                shift: Vec3::ZERO,
+                surface,
+            }
+        })
+        .collect();
+    // Letting go of the layers and the tree takes a while too; nobody has to wait for it.
+    rayon::spawn(move || drop((scan, bvh)));
+    spots
+}
+
+/// How far the island cap stands out from the part (mm).
+const SHELL_OUT: f32 = 0.1;
+/// How far up a part's first layers the cap goes around (mm).
+const CAP_HEIGHT: f32 = 0.15;
+/// How many times thinner the cap's skin is above and below than to the sides, to keep it flat.
+const CAP_FLAT: f32 = 3.0;
+/// Steps about this size (mm), from layers and pixels, are smoothed out of the cap.
+const CAP_SMOOTH: f32 = 0.07;
+/// How far sideways from the lowest point the cap reaches at least (mm);
+/// more for a large island.
+const CAP_REACH: f32 = 1.5;
+/// The step the cap is worked out in (mm). Half as long takes eight times the work.
+const CAP_VOXEL: f32 = 0.05;
+
+/// A thin, rounded body around a part's first layers, from its lowest height
+/// `bottom` to `CAP_HEIGHT` up or to where the part joins the model. Made from
+/// the part's own shape in each of those layers, so it follows a leaning part
+/// and never hangs beside it. Goes no further than `reach` from the lowest
+/// point, and keeps clear of the rest of the model beside it.
+fn island_cap(scan: &IslandScan, f: &FoundIsland, free: &FreePart, reach: f32, bottom: f32) -> Vec<[Vec3; 3]> {
+    let count = ((CAP_HEIGHT / scan.step).round() as usize).clamp(1, free.layers.len());
+    let base = scan.zs[f.layer] as f32 - scan.step * 0.5;
+    let (top, join) = (base + count as f32 * scan.step, base + free.layers.len() as f32 * scan.step);
+    // The part's spans by layer and row, and the box around them.
+    let mut own: Vec<ahash::AHashMap<usize, Vec<(u32, u32)>>> = Vec::with_capacity(free.layers.len());
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for (i, part) in free.layers.iter().enumerate() {
+        let mut rows = ahash::AHashMap::new();
+        for (y, s) in part {
+            rows.entry(*y).or_insert_with(Vec::new).push(*s);
+            if i < count {
+                // Rows count down from the top.
+                let y1 = scan.origin.y + (scan.height as f32 - *y as f32) * scan.cell.y;
+                lo = lo.min(Vec2::new(scan.origin.x + s.0 as f32 * scan.cell.x, y1 - scan.cell.y));
+                hi = hi.max(Vec2::new(scan.origin.x + s.1 as f32 * scan.cell.x, y1));
+            }
+        }
+        own.push(rows);
+    }
+    let centre = f.low.truncate();
+    lo = lo.max(centre - reach);
+    hi = hi.min(centre + reach);
+    // A large part gets a coarser skin, which then has to be thicker.
+    let voxel = (hi - lo).max_element().max(0.0) / 160.0;
+    let voxel = voxel.max(CAP_VOXEL);
+    let out = SHELL_OUT.max(voxel * 1.5);
+    // Worked out in a space stretched upwards, where the skin is as thick on every side.
+    let real = |z: f32| bottom + z / CAP_FLAT;
+    let row_at = |y: f32| (scan.height as f32 - (y - scan.origin.y) / scan.cell.y).max(0.0) as usize;
+    let across = |s: &(u32, u32)| (scan.origin.x + s.0 as f32 * scan.cell.x, scan.origin.x + s.1 as f32 * scan.cell.x);
+    let solid = |row: &mut Row| {
+        let z = real(row.z);
+        let half = reach * reach - (row.y - centre.y).powi(2);
+        if z < bottom - 1e-4 || z > top + 1e-4 || half <= 0.0 {
+            return;
+        }
+        let half = half.sqrt();
+        // Down to the lowest point it has the shape of the first layer.
+        let i = (((z - base) / scan.step).max(0.0) as usize).min(count - 1);
+        for (a, b) in own[i].get(&row_at(row.y)).into_iter().flatten().map(across) {
+            row.fill(a.max(centre.x - half), b.min(centre.x + half));
+        }
+    };
+    // A tip thinner than a voxel may lie between them all: then its lowest point stands for it.
+    let tip = |row: &mut Row| {
+        if (row.y - centre.y).abs() <= voxel * 0.5 && (0.0..voxel).contains(&row.z) {
+            row.fill(centre.x - voxel * 0.5, centre.x + voxel * 0.501);
+        }
+    };
+    let model = |row: &mut Row| {
+        let z = real(row.z);
+        if z >= join {
+            // From here on the part can't be told from the rest of the model.
+            return row.fill(f32::MIN, f32::MAX);
+        }
+        let k = ((z - base) / scan.step + f.layer as f32).floor();
+        if k < 0.0 {
+            return;
+        }
+        let (k, y) = (k as usize, row_at(row.y));
+        let mine = k.checked_sub(f.layer).and_then(|i| own.get(i)).and_then(|r| r.get(&y));
+        for s in scan.spans.get(k).and_then(|l| l.get(y)).into_iter().flatten().filter(|s| !mine.is_some_and(|m| m.contains(s))) {
+            let (a, b) = across(s);
+            row.fill(a, b);
+        }
+    };
+    let room = out + voxel * 3.0;
+    let space = SkinBox { lo: (lo - room).extend(-room), hi: (hi + room).extend((top - bottom) * CAP_FLAT + room), voxel };
+    let mut skin = rounded_skin(space, out, CAP_SMOOTH, solid, model);
+    if skin.is_empty() {
+        // Squeezed in on all sides, it still gets its mark.
+        skin = rounded_skin(space, out, CAP_SMOOTH, |row| { solid(row); tip(row) }, |_| ());
+    }
+    skin.iter().map(|t| t.map(|v| v.truncate().extend(real(v.z)))).collect()
+}
+
+/// The supports that hold one island, as automatic supports place them: a
+/// tip at its lowest point and the usual small ring around it. Tips of the
+/// ring that would land on one of the `others`, islands of their own, are left out.
+pub fn island_support(mesh: &Mesh, bvh: &Bvh, spot: &IslandSpot, others: &[IslandSpot], p: &ResinProcess) -> Vec<Target> {
+    let mut out = vec![Target { pos: spot.low, normal: spot.normal, critical: true, size: None, tooth: false }];
+    let ring = island_ring(bvh, spot.low, p.island_ring_count as usize, p.island_ring_radius, mesh.bounds().0.z);
+    out.extend(ring.into_iter().filter(|t| !others.iter().any(|o| o.low.distance(spot.low) > 1e-3 && o.held_by(t.pos))));
+    out
+}
+
+/// A model sliced into coarse layers, and the parts that start in mid-air in them.
+struct IslandScan {
+    cell: Vec2,
+    step: f32,
+    /// Where pixel (0, 0) starts, and the number of rows: rows count down from the top.
+    origin: Vec2,
+    height: u32,
+    zs: Vec<f64>,
+    spans: Vec<Vec<Vec<(u32, u32)>>>,
+    found: Vec<FoundIsland>,
+}
+
+struct FoundIsland {
+    layer: usize,
+    info: IslandInfo,
+    low: Vec3,
+    normal: Vec3,
+}
+
+/// How far up a part is followed to tell how big it is (mm).
+const SIZE_MM: f32 = 1.0;
+/// How far below the layer a part first shows in its lowest corner may be, for
+/// the support tool (mm): a sharp tip is thinner than a pixel for a few layers.
+const LOW_REACH_MM: f32 = 0.25;
+
+/// A stretch of a layer: its row, and from which pixel to which.
+type Span = (usize, (u32, u32));
+
+/// A part while it hangs free, up to the layer where it joins something else.
+struct FreePart {
+    /// Its spans in each layer, from its first one on, as far as `SIZE_MM` up.
+    layers: Vec<ahash::AHashSet<Span>>,
+    /// The largest area it reaches in them, in mm².
+    size_mm2: f32,
+}
+
+/// The largest area, in pixels, a part reaches in the first `SIZE_MM` before it joins something
+/// else. `layer` gives the spans of any layer of the print, `step` mm apart, `count` in all.
+pub fn grown_px<L: std::ops::Deref<Target = Vec<Vec<(u32, u32)>>>>(start: usize, info: &IslandInfo, step: f32, count: usize, layer: impl Fn(usize) -> L) -> u64 {
+    let below = start.checked_sub(1).map(&layer);
+    let rows = island_rows(&layer(start), below.as_ref().map(|l| l.as_slice()), info);
+    follow_up(start, info, &rows, step, count, layer).1
+}
+
+/// Follow a part up from its first layer, `rows` from `island_rows`.
+fn free_part(scan: &IslandScan, f: &FoundIsland, rows: &[Vec<(u32, u32)>]) -> FreePart {
+    let (layers, most) = follow_up(f.layer, &f.info, rows, scan.step, scan.spans.len(), |k| &scan.spans[k]);
+    FreePart { layers, size_mm2: most as f32 * scan.cell.element_product() }
+}
+
+/// A part's spans in each layer while it hangs free, and its largest area in them, in pixels.
+fn follow_up<L: std::ops::Deref<Target = Vec<Vec<(u32, u32)>>>>(
+    start: usize,
+    info: &IslandInfo,
+    rows: &[Vec<(u32, u32)>],
+    step: f32,
+    count: usize,
+    spans: impl Fn(usize) -> L,
+) -> (Vec<ahash::AHashSet<Span>>, u64) {
+    use ahash::AHashSet;
+    let touch = |a: &(u32, u32), b: &(u32, u32)| a.0 < b.1 && b.0 < a.1;
+    let top = info.bbox[1] as usize;
+    let mut layers: Vec<AHashSet<Span>> = vec![rows.iter().enumerate().flat_map(|(y, r)| r.iter().map(move |s| (top + y, *s))).collect()];
+    let mut most = info.area_px;
+    let last = (start + (SIZE_MM / step).ceil() as usize).min(count - 1);
+    'up: for k in start + 1..=last {
+        let (layer, below) = (spans(k), spans(k - 1));
+        let part = &layers[layers.len() - 1];
+        // What lies on the part so far, and everything joined to that in this layer.
+        let mut next: AHashSet<Span> = part.iter().flat_map(|(y, s)| layer[*y].iter().filter(move |t| touch(s, t)).map(move |t| (*y, *t))).collect();
+        let mut todo: Vec<_> = next.iter().copied().collect();
+        while let Some((y, s)) = todo.pop() {
+            if below[y].iter().any(|t| touch(&s, t) && !part.contains(&(y, *t))) {
+                // It rests on something else from here on.
+                break 'up;
+            }
+            for y2 in [y.wrapping_sub(1), y + 1] {
+                for t in layer.get(y2).into_iter().flatten().filter(|t| touch(&s, t)) {
+                    if next.insert((y2, *t)) {
+                        todo.push((y2, *t));
+                    }
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        most = most.max(next.iter().map(|(_, s)| (s.1 - s.0) as u64).sum());
+        layers.push(next);
+    }
+    (layers, most)
+}
+
+/// `low_reach`: how far down, at least, to look for a part's lowest corner.
+/// `as_printed`: on the pixels and layers of the print, which count from the plate's corner, and
+/// without the flickers the check after slicing leaves out. Else both count from the model's own
+/// corner, so automatic supports don't change with its place on the plate.
+fn island_scan(mesh: &Mesh, grid: SpotGrid, step: f32, low_reach: f32, as_printed: bool) -> IslandScan {
+    let cell = grid.cell.max(Vec2::splat(0.01));
+    let step = step.max(0.01);
+    let mut scan = IslandScan { cell, step, origin: Vec2::ZERO, height: 0, zs: Vec::new(), spans: Vec::new(), found: Vec::new() };
+    if mesh.is_empty() {
+        return scan;
+    }
+    let (mut mn, mx) = mesh.bounds();
+    if as_printed {
+        // A hair more, so a corner that is on the grid but for rounding stays on it.
+        let down = |v: f32, step: f32| (v / step + 1e-3).floor() * step;
+        mn = Vec3::new(down(mn.x, cell.x), down(mn.y, cell.y), down(mn.z, step));
+    }
     // Slice coarsely and find every part that starts with nothing beneath it.
-    let width = ((mx.x - mn.x) / cell).ceil() as u32 + 4;
-    let height = ((mx.y - mn.y) / cell).ceil() as u32 + 4;
+    let width = ((mx.x - mn.x) / cell.x).ceil() as u32 + 4;
+    let height = ((mx.y - mn.y) / cell.y).ceil() as u32 + 4;
     let spec = RasterSpec {
         width,
         height,
-        size_x: width as f32 * cell,
-        size_y: height as f32 * cell,
-        samples: 1,
+        size_x: width as f32 * cell.x,
+        size_y: height as f32 * cell.y,
+        samples: grid.samples,
         mirror_x: false,
         mirror_y: false,
     };
-    let layer_count = ((mx.z - mn.z) / cell).ceil() as usize;
-    let zs: Vec<f64> = (0..layer_count).map(|k| (mn.z + (k as f32 + 0.5) * cell) as f64).collect();
-    let buckets = PlaneBuckets::new(mesh, &zs);
-    let origin = Vec2::new(mn.x - cell * 2.0, mn.y - cell * 2.0);
+    let layer_count = ((mx.z - mn.z) / step).ceil() as usize;
+    let zs: Vec<f64> = (0..layer_count).map(|k| (mn.z + (k as f32 + 0.5) * step) as f64).collect();
+    let origin = mn.truncate() - cell * 2.0;
+    // The true lowest corner of each island is where it first touches down.
+    // Corners sorted by height make finding it quick, however many islands exist.
+    let sorted = || {
+        let mut by_height: Vec<u32> = (0..mesh.v.len() as u32).collect();
+        by_height.sort_unstable_by(|a, b| mesh.v[*a as usize].z.total_cmp(&mesh.v[*b as usize].z));
+        by_height
+    };
+    let normals = || {
+        let mut corner_normal = vec![Vec3::ZERO; mesh.v.len()];
+        for (i, t) in mesh.t.iter().enumerate() {
+            let n = mesh.tri_normal(i);
+            for c in t {
+                corner_normal[*c as usize] += n;
+            }
+        }
+        corner_normal
+    };
+    let (buckets, (by_height, corner_normal)) = rayon::join(|| PlaneBuckets::new(mesh, &zs), || rayon::join(sorted, normals));
     let spans: Vec<Vec<Vec<(u32, u32)>>> = (0..layer_count)
         .into_par_iter()
-        .map(|k| {
-            let mut segs = Vec::new();
-            plane_segments(mesh, &buckets.by_plane[k], zs[k], &mut segs);
-            for s in &mut segs {
+        .map_init(|| (Scratch::default(), Vec::new()), |(scratch, segs), k| {
+            segs.clear();
+            plane_segments(mesh, &buckets.by_plane[k], zs[k], segs);
+            for s in segs.iter_mut() {
                 s[0] -= origin.x;
                 s[2] -= origin.x;
                 s[1] -= origin.y;
                 s[3] -= origin.y;
             }
-            raster_cpu(&segs, &[], &spec).spans(width, height)
+            raster_cpu_with(scratch, segs, &[], &spec).spans(width, height)
         })
         .collect();
     let islands: Vec<Vec<IslandInfo>> = (0..layer_count)
         .into_par_iter()
-        .map(|k| find_islands(&spans[k], if k == 0 { None } else { Some(&spans[k - 1]) }))
+        .map(|k| {
+            let mut found = find_islands(&spans[k], if k == 0 { None } else { Some(&spans[k - 1]) });
+            if let Some(next) = spans.get(k + 1).filter(|_| as_printed) {
+                drop_flickers(&mut found, &spans[k], next);
+            }
+            found
+        })
         .collect();
-    // The true lowest corner of each island is where it first touches down.
-    // Corners sorted by height make finding it quick, however many islands exist.
-    let mut by_height: Vec<u32> = (0..mesh.v.len() as u32).collect();
-    by_height.sort_unstable_by(|a, b| mesh.v[*a as usize].z.total_cmp(&mesh.v[*b as usize].z));
-    let mut corner_normal = vec![Vec3::ZERO; mesh.v.len()];
-    for (i, t) in mesh.t.iter().enumerate() {
-        let n = mesh.tri_normal(i);
-        for c in t {
-            corner_normal[*c as usize] += n;
-        }
-    }
-    for (k, list) in islands.iter().enumerate() {
-        let z_hi = zs[k] as f32 + cell;
-        let z_lo = zs[k] as f32 - cell * 2.0;
+    // A part only shows once it is a pixel wide, which may be a few thin
+    // layers above its lowest corner: look as far down as one step across.
+    let reach = step.max(cell.max_element()).max(low_reach);
+    let found = islands.into_par_iter().enumerate().flat_map_iter(|(k, list)| {
+        let z_hi = zs[k] as f32 + step;
+        let z_lo = zs[k] as f32 - reach * 2.0;
         let first = by_height.partition_point(|i| mesh.v[*i as usize].z < z_lo);
-        for isl in list {
-            let x0 = origin.x + (isl.bbox[0] as f32 - 1.0) * cell;
-            let x1 = origin.x + (isl.bbox[2] as f32 + 1.0) * cell;
-            let y0 = origin.y + (height as f32 - isl.bbox[3] as f32 - 1.0) * cell;
-            let y1 = origin.y + (height as f32 - isl.bbox[1] as f32 + 1.0) * cell;
-            let lowest = by_height[first..]
-                .iter()
-                .take_while(|i| mesh.v[**i as usize].z <= z_hi)
-                .find(|i| {
-                    let p = mesh.v[**i as usize];
-                    p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1
-                })
-                .copied();
-            let Some(i) = lowest else { continue };
+        let (by_height, corner_normal, spans, zs) = (&by_height, &corner_normal, &spans, &zs);
+        list.into_iter().filter_map(move |isl| {
+            let x0 = origin.x + (isl.bbox[0] as f32 - 1.0) * cell.x;
+            let x1 = origin.x + (isl.bbox[2] as f32 + 1.0) * cell.x;
+            let y0 = origin.y + (height as f32 - isl.bbox[3] as f32 - 1.0) * cell.y;
+            let y1 = origin.y + (height as f32 - isl.bbox[1] as f32 + 1.0) * cell.y;
+            let in_box = |i: &&u32| {
+                let p = mesh.v[**i as usize];
+                p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1
+            };
+            // Looking further down, a corner may be on another part below. That
+            // one shows in the layers under this part's first; a thin tip doesn't.
+            let on_another = |i: &&u32| {
+                let p = mesh.v[**i as usize];
+                let (px, py) = (((p.x - origin.x) / cell.x) as u32, (height as f32 - (p.y - origin.y) / cell.y).max(0.0) as usize);
+                let from = (((p.z - mn.z) / step).max(0.0) as usize).saturating_sub(1);
+                (from..k).any(|l| (py.saturating_sub(1)..=py + 1).any(|y| spans[l].get(y).is_some_and(|r| r.iter().any(|s| s.0 <= px + 1 && s.1 + 1 > px))))
+            };
+            let corners = || by_height[first..].iter().take_while(|i| mesh.v[**i as usize].z <= z_hi).filter(in_box);
+            let lowest = if low_reach > step.max(cell.max_element()) {
+                // Close beside another part every corner may look like that one's: then the lowest in its own first layer.
+                corners().find(|i| !on_another(i)).or_else(|| corners().find(|i| mesh.v[**i as usize].z >= zs[k] as f32 - step))
+            } else {
+                corners().next()
+            }
+            .copied();
+            let i = lowest?;
             let p = mesh.v[i as usize];
             if p.z <= 0.1 {
-                continue;
+                return None;
             }
             let n = corner_normal[i as usize].normalize_or_zero();
             let n = if n.z < -0.05 { n } else { -Vec3::Z };
-            starts.push((p, n));
-        }
-    }
-    starts
+            Some(FoundIsland { layer: k, info: isl, low: p, normal: n })
+        })
+    });
+    scan.found = found.collect();
+    scan.origin = origin;
+    scan.height = height;
+    scan.zs = zs;
+    scan.spans = spans;
+    scan
 }
 
+/// The spans of one island in its layer, row by row from the top of its box.
+/// `find_islands` only tells the box and the area, so the spans in the box
+/// are grouped into connected pieces again and the piece that matches is kept.
+fn island_rows(layer: &[Vec<(u32, u32)>], below: Option<&[Vec<(u32, u32)>]>, isl: &IslandInfo) -> Vec<Vec<(u32, u32)>> {
+    let [bx0, by0, bx1, by1] = isl.bbox;
+    let rows: Vec<Vec<(u32, u32)>> = (by0..by1).map(|y| layer.get(y as usize).map(|r| r.iter().copied().filter(|s| s.0 >= bx0 && s.1 <= bx1).collect()).unwrap_or_default()).collect();
+    // Number every span, then join spans that touch across rows.
+    let offsets: Vec<usize> = rows.iter().scan(0, |acc, r| {
+        let o = *acc;
+        *acc += r.len();
+        Some(o)
+    }).collect();
+    let total: usize = rows.iter().map(|r| r.len()).sum();
+    let mut parent: Vec<usize> = (0..total).collect();
+    fn root(p: &mut [usize], mut a: usize) -> usize {
+        while p[a] != a {
+            p[a] = p[p[a]];
+            a = p[a];
+        }
+        a
+    }
+    for y in 1..rows.len() {
+        for (i, a) in rows[y - 1].iter().enumerate() {
+            for (j, b) in rows[y].iter().enumerate() {
+                if a.0 < b.1 && b.0 < a.1 {
+                    let (ra, rb) = (root(&mut parent, offsets[y - 1] + i), root(&mut parent, offsets[y] + j));
+                    parent[rb] = ra;
+                }
+            }
+        }
+    }
+    // The island is the piece with its area that rests on nothing below.
+    let mut area = vec![0u64; total];
+    let mut resting = vec![false; total];
+    for (y, row) in rows.iter().enumerate() {
+        let lower = below.and_then(|b| b.get((by0 as usize) + y));
+        for (i, s) in row.iter().enumerate() {
+            let r = root(&mut parent, offsets[y] + i);
+            area[r] += (s.1 - s.0) as u64;
+            if lower.is_some_and(|l| l.iter().any(|t| t.0 < s.1 && s.0 < t.1)) {
+                resting[r] = true;
+            }
+        }
+    }
+    let keep = (0..total).find(|&r| root(&mut parent, r) == r && area[r] == isl.area_px && !resting[r]);
+    rows.iter()
+        .enumerate()
+        .map(|(y, row)| row.iter().enumerate().filter(|(i, _)| keep.is_none_or(|k| root(&mut parent, offsets[y] + i) == k)).map(|(_, s)| *s).collect())
+        .collect()
+}
+
+/// An island's spans made `grow` pixels wider all round, as rectangles in mm.
+/// Rows with the same spans are joined, so a plain shape is only a few rectangles.
+fn outline_rects(rows: &[Vec<(u32, u32)>], top_row: u32, grow: glam::UVec2, scan: &IslandScan) -> Vec<[f32; 4]> {
+    if rows.iter().all(|r| r.is_empty()) {
+        return Vec::new();
+    }
+    // Widen across inside each row, then let every row reach `grow` rows up and down.
+    let widened: Vec<Vec<(u32, u32)>> = rows.iter().map(|r| r.iter().map(|s| (s.0.saturating_sub(grow.x), s.1 + grow.x)).collect()).collect();
+    let n = rows.len() + 2 * grow.y as usize;
+    let mut grown: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n];
+    for (y, r) in widened.iter().enumerate() {
+        for g in 0..=2 * grow.y as usize {
+            grown[y + g].extend(r.iter().copied());
+        }
+    }
+    for r in &mut grown {
+        r.sort_unstable();
+        let mut merged: Vec<(u32, u32)> = Vec::with_capacity(r.len());
+        for s in r.drain(..) {
+            match merged.last_mut() {
+                Some(m) if s.0 <= m.1 => m.1 = m.1.max(s.1),
+                _ => merged.push(s),
+            }
+        }
+        *r = merged;
+    }
+    // Rows count down from the top of the picture; the first grown row sits `grow` above the island's first.
+    let first = top_row as i64 - grow.y as i64;
+    let to_mm = |x: u32, row: i64| Vec2::new(scan.origin.x + x as f32 * scan.cell.x, scan.origin.y + (scan.height as i64 - row) as f32 * scan.cell.y);
+    let mut out = Vec::new();
+    let mut y = 0;
+    while y < n {
+        let mut y2 = y + 1;
+        while y2 < n && grown[y2] == grown[y] {
+            y2 += 1;
+        }
+        for s in &grown[y] {
+            let (a, b) = (to_mm(s.0, first + y2 as i64), to_mm(s.1, first + y as i64));
+            out.push([a.x, a.y, b.x, b.y]);
+        }
+        y = y2;
+    }
+    // A ragged shape would make many pieces; its box does as well then.
+    if out.len() > 48 {
+        let lo = out.iter().fold(Vec2::splat(f32::MAX), |m, r| m.min(Vec2::new(r[0], r[1])));
+        let hi = out.iter().fold(Vec2::splat(f32::MIN), |m, r| m.max(Vec2::new(r[2], r[3])));
+        out = vec![[lo.x, lo.y, hi.x, hi.y]];
+    }
+    out
+}
 
 /// Where the model needs holding: the lowest point of every part that would
 /// start in mid-air, with a small ring around it, the rims of down-facing
@@ -2195,6 +2783,310 @@ mod tests {
     fn on_surface(bvh: &Bvh, t: &Target) -> bool {
         let n = t.normal.normalize_or_zero();
         bvh.cast(t.pos + n * 0.2, -n, 0.4).is_some_and(|h| h.point.distance(t.pos) < 0.02)
+    }
+
+    /// A tall post on the plate with two blocks floating beside it: one of
+    /// 2 × 3 mm at 10 mm up, one of 0.5 × 0.5 mm at 14 mm up.
+    fn post_and_floaters() -> Mesh {
+        let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
+        let mut m = at(Vec3::new(4.0, 4.0, 20.0), Vec3::new(10.0, 10.0, 0.0));
+        m.append(&at(Vec3::new(2.0, 3.0, 2.0), Vec3::new(20.0, 12.0, 10.0)));
+        m.append(&at(Vec3::new(0.5, 0.5, 1.0), Vec3::new(26.0, 12.0, 14.0)));
+        m
+    }
+
+    #[test]
+    fn island_spots_measure_each_floating_part() {
+        let mut spots = island_spots(&post_and_floaters(), 0.1, 0.05);
+        spots.sort_by(|a, b| a.low.z.total_cmp(&b.low.z));
+        assert_eq!(spots.len(), 2, "{spots:?}");
+        let (big, small) = (&spots[0], &spots[1]);
+        assert!((big.low.z - 10.0).abs() < 0.01 && (small.low.z - 14.0).abs() < 0.01, "{:?} {:?}", big.low, small.low);
+        assert!((big.area_mm2 - 6.0).abs() < 0.6, "{}", big.area_mm2);
+        assert!((small.area_mm2 - 0.25).abs() < 0.1, "{}", small.area_mm2);
+        assert_eq!(big.severity(), super::super::IslandSeverity::Critical);
+        assert_eq!(small.severity(), super::super::IslandSeverity::Minor);
+        // The outline covers the block's footprint and only a little more.
+        let covers = |s: &IslandSpot, x: f32, y: f32| s.outline.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]);
+        for (x, y) in [(20.05, 12.05), (21.95, 14.95), (21.0, 13.5), (20.05, 14.95)] {
+            assert!(covers(big, x, y), "{x},{y} not in {:?}", big.outline);
+        }
+        for (x, y) in [(19.0, 13.0), (23.0, 13.0), (21.0, 11.0), (21.0, 16.0)] {
+            assert!(!covers(big, x, y), "{x},{y} in {:?}", big.outline);
+        }
+        // Its first layers: from where it starts to half a millimetre up.
+        assert!(big.z0 <= 10.0 && big.z0 > 9.9 && (big.z1 - 10.5).abs() < 0.06, "{} {}", big.z0, big.z1);
+        assert!((big.mid - Vec3::new(21.0, 13.5, 10.075)).length() < 0.05, "{:?}", big.mid);
+    }
+
+    /// Lowest and highest corner of an island's cap.
+    fn cap_bounds(s: &IslandSpot) -> (Vec3, Vec3) {
+        s.surface.iter().flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| (lo.min(*v), hi.max(*v)))
+    }
+
+    /// The volume a closed set of triangles holds.
+    fn held_volume(tris: &[[Vec3; 3]]) -> f32 {
+        tris.iter().map(|t| t[0].dot(t[1].cross(t[2])) / 6.0).sum()
+    }
+
+    #[test]
+    fn an_island_gets_a_cap_around_its_first_layers() {
+        let spots = island_spots(&post_and_floaters(), 0.035, 0.05);
+        let big = spots.iter().find(|s| (s.low.z - 10.0).abs() < 0.1).unwrap();
+        // The 2 × 3 mm block and its skin: SHELL_OUT to the sides, thinner above and below.
+        let (lo, hi) = cap_bounds(big);
+        assert!((lo - Vec3::new(20.0 - SHELL_OUT, 12.0 - SHELL_OUT, 10.0 - SHELL_OUT / CAP_FLAT)).abs().max_element() < 0.05, "{lo:?}");
+        assert!((hi - Vec3::new(22.0 + SHELL_OUT, 15.0 + SHELL_OUT, 10.0 + CAP_HEIGHT + SHELL_OUT / CAP_FLAT)).abs().max_element() < 0.05, "{hi:?}");
+        // Closed and facing out: it holds more than the block does there, and less than the box around it.
+        let v = held_volume(&big.surface);
+        let size = hi - lo;
+        assert!(v > 6.0 * CAP_HEIGHT && v < size.x * size.y * size.z, "{v}");
+    }
+
+    #[test]
+    fn an_island_close_above_another_part_keeps_its_own_lowest_point() {
+        // A ball hanging 0.3 mm above a finely meshed ball that stands on the plate.
+        let mut m = make_sphere(Vec3::new(30.0, 30.0, 5.0), 5.0, 96, 96);
+        m.append(&make_sphere(Vec3::new(30.0, 30.0, 11.8), 1.5, 48, 48));
+        let spots = island_spots(&m, 0.035, 0.05);
+        assert_eq!(spots.len(), 1, "{spots:?}");
+        let s = &spots[0];
+        assert!((s.low.z - 10.3).abs() < 0.02, "{:?}", s.low);
+        let (lo, hi) = cap_bounds(s);
+        assert!(lo.z > 10.2 && hi.z < 10.6, "{lo:?} {hi:?}");
+    }
+
+    #[test]
+    fn a_support_on_one_island_leaves_the_one_beside_it_open() {
+        let p = proc();
+        let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
+        // Two blocks hanging 0.15 mm apart, narrow enough for the ring of one to reach the other.
+        let mut m = at(Vec3::new(5.0, 5.0, 20.0), Vec3::ZERO);
+        m.append(&at(Vec3::new(1.0, 1.0, 3.0), Vec3::new(20.0, 10.0, 10.0)));
+        m.append(&at(Vec3::new(1.0, 1.0, 3.0), Vec3::new(21.15, 10.0, 10.1)));
+        let mut spots = island_spots(&m, 0.035, 0.05);
+        spots.sort_by(|a, b| a.low.x.total_cmp(&b.low.x));
+        assert_eq!(spots.len(), 2, "{spots:?}");
+        // Also where the blocks are moved to, as on the plate.
+        let d = Vec3::new(3.0, -2.0, 1.0);
+        let moved: Vec<IslandSpot> = spots.iter().map(|s| s.placed(d)).collect();
+        for (x, own, other) in [(20.02, 0, 1), (20.98, 0, 1), (21.17, 1, 0), (22.1, 1, 0)] {
+            let tip = Vec3::new(x, 10.5, spots[own].low.z);
+            assert!(spots[own].held_by(tip) && !spots[other].held_by(tip), "{tip:?}");
+            assert!(moved[own].held_by(tip + d) && !moved[other].held_by(tip + d), "{tip:?} moved");
+        }
+        let bvh = Bvh::new(&m);
+        for (own, other) in [(0, 1), (1, 0)] {
+            let tips = island_support(&m, &bvh, &spots[own], &spots, &p);
+            assert!(tips.iter().any(|t| spots[own].held_by(t.pos)));
+            assert!(!tips.iter().any(|t| spots[other].held_by(t.pos)), "{tips:?}");
+        }
+    }
+
+    #[test]
+    fn a_support_on_a_standing_part_does_not_hold_the_island_beside_it() {
+        let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
+        let mut m = at(Vec3::new(5.0, 5.0, 20.0), Vec3::new(10.0, 10.0, 0.0));
+        m.append(&at(Vec3::new(1.0, 1.0, 3.0), Vec3::new(15.2, 12.0, 10.0)));
+        let s = &island_spots(&m, 0.035, 0.05)[0];
+        assert!(!s.held_by(Vec3::new(15.0, 12.5, 10.2)) && s.held_by(Vec3::new(15.2, 12.5, 10.2)));
+    }
+
+    #[test]
+    fn tips_around_a_round_islands_lowest_point_hold_it() {
+        let ball = make_sphere(Vec3::new(30.0, 30.0, 20.0), 6.0, 128, 128);
+        let s = &island_spots(&ball, 0.035, 0.05)[0];
+        for r in [0.0, 0.4, 0.8, 1.1] {
+            let z = 20.0 - (36.0f32 - r * r).sqrt();
+            assert!(s.held_by(Vec3::new(30.0 + r, 30.0, z)), "{r} mm from the lowest point, {:.2} up", z - s.low.z);
+        }
+    }
+
+    #[test]
+    fn an_islands_cap_leans_with_the_part() {
+        // A spike leaning well over: each disc sits around the spike at its own height.
+        let spike = make_frustum(Vec3::new(30.0, 30.0, 8.0), Vec3::new(50.0, 30.0, 14.0), 0.02, 2.0, 48);
+        let tip = &island_spots(&spike, 0.035, 0.05)[0];
+        let bvh = Bvh::new(&spike);
+        assert!(!tip.surface.is_empty());
+        for v in tip.surface.iter().flatten() {
+            // In some direction the model is no further than the rim's corner is.
+            let round = |tilt: f32| (0..16).map(move |k| (Vec2::from_angle(k as f32 * std::f32::consts::TAU / 16.0) * tilt.cos()).extend(tilt.sin()));
+            let far = SHELL_OUT + 0.08;
+            let close = [-0.8, -0.4, 0.0, 0.4, 0.8, 1.57].into_iter().flat_map(round).any(|d| bvh.cast(*v, d, far).is_some());
+            assert!(close, "{v:?} hangs in the air");
+        }
+        // Rounded, not in steps: hardly any upright walls.
+        let area = |t: &[Vec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).length();
+        let upright = |t: &[Vec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero().z.abs() < 0.05;
+        let (all, walls) = tip.surface.iter().fold((0.0, 0.0), |(a, w), t| (a + area(t), w + if upright(t) { area(t) } else { 0.0 }));
+        assert!(walls < all * 0.1, "{walls} of {all} are upright walls");
+    }
+
+    #[test]
+    fn an_islands_cap_stays_off_the_model_beside_it() {
+        let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
+        let bounds = |m: &Mesh| {
+            let spots = island_spots(m, 0.035, 0.05);
+            assert_eq!(spots.len(), 1, "{spots:?}");
+            assert!(held_volume(&spots[0].surface) > 0.0);
+            cap_bounds(&spots[0])
+        };
+        // A block hanging beside a standing wall that ends at x = 15, nearer than the cap's rim is wide.
+        let mut m = at(Vec3::new(5.0, 5.0, 20.0), Vec3::new(10.0, 10.0, 0.0));
+        m.append(&at(Vec3::new(1.0, 1.0, 3.0), Vec3::new(15.08, 12.0, 10.0)));
+        let (lo, hi) = bounds(&m);
+        assert!(lo.x >= 15.0 && (hi.x - 16.08 - SHELL_OUT).abs() < 0.04, "{lo:?} {hi:?}");
+        // A rib 0.1 mm under the overhang it hangs from: the cap doesn't spread over the overhang.
+        let mut m = at(Vec3::new(4.0, 4.0, 10.0), Vec3::ZERO);
+        m.append(&at(Vec3::new(8.0, 4.0, 2.0), Vec3::new(0.0, 0.0, 10.0)));
+        m.append(&at(Vec3::new(0.5, 4.0, 0.1), Vec3::new(6.0, 0.0, 9.9)));
+        let (lo, hi) = bounds(&m);
+        assert!(lo.x > 5.85 && hi.x < 6.65 && hi.z <= 10.0 + 1e-3, "{lo:?} {hi:?}");
+    }
+
+    #[test]
+    fn an_island_is_shown_from_a_side_nothing_blocks() {
+        // A block in mid-air with a tall wall in front of it.
+        let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
+        let mut m = at(Vec3::new(2.0, 2.0, 4.0), Vec3::new(20.0, 20.0, 10.0));
+        m.append(&at(Vec3::new(40.0, 1.0, 30.0), Vec3::new(1.0, 14.0, 0.0)));
+        let spots = island_spots(&m, 0.25, 0.05);
+        assert_eq!(spots.len(), 1, "{spots:?}");
+        let s = &spots[0];
+        let blocked = |(yaw, pitch): (f32, f32)| {
+            let to_eye = Vec3::new(pitch.cos() * yaw.sin(), -pitch.cos() * yaw.cos(), pitch.sin());
+            Bvh::new(&m).cast(s.mid - Vec3::Z * 0.3, to_eye, 35.0).is_some()
+        };
+        // From the front (turn 0) the wall is in the way.
+        assert!(blocked((0.0, -0.2)));
+        let view = s.best_view(0.0);
+        assert!(!blocked(view), "{view:?}");
+        // From behind nothing is, so the camera stays where it is.
+        let behind = s.best_view(std::f32::consts::PI);
+        assert!((behind.0 - std::f32::consts::PI).abs() < 0.14 && behind.1 == -0.2, "{behind:?}");
+    }
+
+    #[test]
+    fn a_pointed_part_counts_by_what_hangs_there_not_by_its_tip() {
+        let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
+        // A cone: its first layer is a speck, the part above it is not.
+        let cone = make_frustum(Vec3::new(30.0, 30.0, 8.0), Vec3::new(30.0, 30.0, 18.0), 0.0, 10.0, 48);
+        let tip = &island_spots(&cone, 0.035, 0.05)[0];
+        assert!(tip.area_mm2 < 0.15, "{}", tip.area_mm2);
+        // After SIZE_MM it is about 1 mm in radius.
+        assert!((tip.size_mm2 - 3.3).abs() < 0.5, "{}", tip.size_mm2);
+        assert_eq!(tip.severity(), super::super::IslandSeverity::Critical);
+        // The same tip that runs into a standing block after 0.2 mm stays a speck.
+        let mut m = make_frustum(Vec3::new(30.0, 30.0, 8.0), Vec3::new(30.0, 30.0, 8.2), 0.0, 0.2, 48);
+        m.append(&at(Vec3::new(4.0, 4.0, 2.0), Vec3::new(28.0, 28.0, 8.2)));
+        m.append(&at(Vec3::new(1.0, 4.0, 10.2), Vec3::new(31.0, 28.0, 0.0)));
+        let spots = island_spots(&m, 0.035, 0.05);
+        assert_eq!(spots.len(), 1, "{spots:?}");
+        assert!(spots[0].size_mm2 < 0.15, "{}", spots[0].size_mm2);
+        assert_eq!(spots[0].severity(), super::super::IslandSeverity::Speck);
+    }
+
+    #[test]
+    fn a_narrow_gap_beside_an_island_is_not_a_join() {
+        // A block hanging 0.12 mm beside a wall that stands on the plate.
+        let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
+        let mut m = at(Vec3::new(5.0, 5.0, 20.0), Vec3::new(10.0, 10.0, 0.0));
+        m.append(&at(Vec3::new(1.0, 1.0, 3.0), Vec3::new(15.12, 12.0, 10.0)));
+        assert_eq!(island_spots(&m, 0.035, 0.05).len(), 1);
+    }
+
+    #[test]
+    fn an_l_shaped_island_keeps_its_shape() {
+        let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
+        let mut m = at(Vec3::new(6.0, 2.0, 2.0), Vec3::new(10.0, 10.0, 8.0));
+        m.append(&at(Vec3::new(2.0, 4.0, 2.0), Vec3::new(10.0, 12.0, 8.0)));
+        let spots = island_spots(&m, 0.1, 0.05);
+        assert_eq!(spots.len(), 1, "{spots:?}");
+        let s = &spots[0];
+        assert!(s.outline.len() >= 2, "{:?}", s.outline);
+        assert!((s.area_mm2 - 20.0).abs() < 1.5, "{}", s.area_mm2);
+        let covers = |x: f32, y: f32| s.outline.iter().any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]);
+        assert!(covers(15.0, 11.0) && covers(11.0, 15.0));
+        // The empty corner of the L stays out.
+        assert!(!covers(14.0, 14.0), "{:?}", s.outline);
+    }
+
+    #[test]
+    fn a_tip_holds_an_island_only_on_its_first_layers() {
+        let spots = island_spots(&post_and_floaters(), 0.25, 0.05);
+        let big = spots.iter().find(|s| (s.low.z - 10.0).abs() < 0.1).unwrap();
+        assert!(big.held_by(big.low));
+        assert!(big.held_by(Vec3::new(21.0, 13.5, 10.0)), "anywhere under the block");
+        assert!(!big.held_by(Vec3::new(21.0, 13.5, 11.5)), "too high up its side");
+        assert!(!big.held_by(Vec3::new(25.0, 13.5, 10.0)), "beside it");
+        assert!(!big.held_by(Vec3::new(21.0, 13.5, 9.0)), "below it");
+        let moved = big.moved(Vec3::new(5.0, -2.0, 1.0));
+        assert!(moved.held_by(Vec3::new(26.0, 11.5, 11.0)));
+        assert!(!moved.held_by(Vec3::new(21.0, 13.5, 10.0)));
+    }
+
+    #[test]
+    fn automatic_supports_hold_every_island_the_tool_shows() {
+        let cone = make_frustum(Vec3::new(40.0, 30.0, 8.0), Vec3::new(40.0, 30.0, 18.0), 0.0, 10.0, 48);
+        let mut m = post_and_floaters();
+        m.append(&cone);
+        m.append(&make_sphere(Vec3::new(60.0, 30.0, 15.0), 6.0, 48, 24));
+        let spots = island_spots(&m, 0.25, 0.05);
+        assert!(spots.len() >= 4, "{spots:?}");
+        let tips: Vec<Vec3> = find_points(&m, &proc()).iter().map(|t| t.pos).collect();
+        for s in &spots {
+            assert!(tips.iter().any(|t| s.held_by(*t)), "nothing holds the part at {:?}", s.low);
+        }
+        // Without supports nothing is held.
+        assert!(spots.iter().all(|s| !s.held_by(Vec3::new(0.0, 0.0, 0.0))));
+    }
+
+    #[test]
+    fn island_support_holds_its_island_with_a_ring() {
+        let p = proc();
+        let m = make_frustum(Vec3::new(30.0, 30.0, 8.0), Vec3::new(30.0, 30.0, 18.0), 0.0, 10.0, 48);
+        let spots = island_spots(&m, 0.25, 0.05);
+        assert_eq!(spots.len(), 1, "{spots:?}");
+        let bvh = Bvh::new(&m);
+        let added = island_support(&m, &bvh, &spots[0], &[], &p);
+        assert_eq!(added.len(), 1 + p.island_ring_count as usize, "{added:?}");
+        assert!(added[0].critical && (added[0].pos - Vec3::new(30.0, 30.0, 8.0)).length() < 0.01, "{:?}", added[0].pos);
+        assert!(spots[0].held_by(added[0].pos));
+        for t in &added[1..] {
+            assert!(on_surface(&bvh, t), "{:?} is not on the model", t.pos);
+        }
+    }
+
+    /// How long the support tool takes to find islands on a large model, as
+    /// the window does it. Run with:
+    /// HYBRIDSLICER_BENCH_MODEL=<file.stl> cargo test bench_island_spots -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn bench_island_spots() {
+        let Ok(path) = std::env::var("HYBRIDSLICER_BENCH_MODEL") else { return };
+        let mesh = crate::mesh::load(std::path::Path::new(&path)).unwrap();
+        let (mn, mx) = mesh.bounds();
+        // Lifted off the plate, as after the first support.
+        let lift = Mat4::from_translation(Vec3::new(0.0, 0.0, 3.0 - mn.z));
+        let model = mesh;
+        let catalogue = crate::profiles::Catalogue::builtin();
+        let name = std::env::var("HYBRIDSLICER_BENCH_PRINTER").unwrap_or_default();
+        let printer = catalogue.resin_printers.iter().find(|p| p.name.contains(&name)).expect("a printer of that name").clone();
+        for step in [0.05, 0.025] {
+            // All the window waits for: placing the model, the search, and the marks put in place.
+            let t = std::time::Instant::now();
+            let mesh = model.transformed(&lift);
+            let grid = spot_grid(&mesh, &printer, &proc());
+            let spots: Vec<IslandSpot> = island_spots(&mesh, grid, step).into_iter().map(|s| s.moved(Vec3::ZERO)).collect();
+            println!("{} triangles, {:.0} mm tall, pixel {:.0} x {:.0} um, step {step} mm: {} islands in {:.0} ms", mesh.t.len(), mx.z - mn.z, grid.cell.x * 1e3, grid.cell.y * 1e3, spots.len(), t.elapsed().as_secs_f64() * 1000.0);
+            // The window asks this again for every frame, with a tip and its ring under each island.
+            let bvh = Bvh::new(&mesh);
+            let tips: Vec<Vec3> = spots.iter().flat_map(|s| island_support(&mesh, &bvh, s, &spots, &proc())).map(|t| t.pos).collect();
+            let t = std::time::Instant::now();
+            let open = spots.iter().map(|s| s.placed(Vec3::ZERO)).filter(|s| !tips.iter().any(|t| s.held_by(*t))).count();
+            println!("    each frame, with {} supports: {:.2} ms, {open} left open", tips.len(), t.elapsed().as_secs_f64() * 1000.0);
+        }
     }
 
     #[test]

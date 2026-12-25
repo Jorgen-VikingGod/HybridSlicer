@@ -58,7 +58,7 @@ fn fs_back(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
 
 // ---- models
 struct MeshOut {
-    @builtin(position) clip: vec4<f32>,
+    @invariant @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
     @location(1) color: vec4<f32>,
     @location(2) flags: vec4<f32>,
@@ -95,10 +95,18 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (in.flags.z > 0.5) {
         facing_out = !front;
     }
+    if (!facing_out && in.flags.w > 0.5) {
+        // The far side of a see-through mark would show through its near side.
+        discard;
+    }
     if (!facing_out) {
         // Looking into the model through the cut: draw a flat solid cap.
         let cap = mix(to_linear(in.color.rgb), to_linear(g.accent.rgb), 0.55);
         return vec4<f32>(to_gamma(cap * 0.85), in.color.a);
+    }
+    if (in.flags.w > 0.5) {
+        // A mark: one flat colour, whatever the light.
+        return in.color;
     }
     var base = to_linear(in.color.rgb);
     if (in.flags.y > 0.5 && n.z < -g.clip.z) {
@@ -323,6 +331,8 @@ pub struct DrawObject {
     pub selected: bool,
     pub overhang: bool,
     pub ghost: bool,
+    /// Drawn as a mark, in one flat colour without light and shadow.
+    pub mark: bool,
 }
 
 pub struct DrawList {
@@ -361,6 +371,8 @@ pub struct Viewport3d {
     back: wgpu::RenderPipeline,
     mesh_opaque: wgpu::RenderPipeline,
     mesh_ghost: wgpu::RenderPipeline,
+    mark_depth: wgpu::RenderPipeline,
+    mark: wgpu::RenderPipeline,
     bed: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
     path: wgpu::RenderPipeline,
@@ -528,6 +540,11 @@ impl Viewport3d {
         let back = make("back", "vs_back", "fs_back", &[], T::TriangleList, false, C::Always, None);
         let mesh_opaque = make("mesh", "vs_mesh", "fs_mesh", &mesh_layout, T::TriangleList, true, C::Less, None);
         let mesh_ghost = make("ghost", "vs_mesh", "fs_mesh", &mesh_layout, T::TriangleList, false, C::Less, blend);
+        // Marks are see-through but one even colour, also where one lies behind
+        // another: first only their depth is drawn, then the nearest of them.
+        let nothing = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        let mark_depth = make("mark depth", "vs_mesh", "fs_mesh", &mesh_layout, T::TriangleList, true, C::Less, Some(wgpu::BlendState { color: nothing, alpha: nothing }));
+        let mark = make("mark", "vs_mesh", "fs_mesh", &mesh_layout, T::TriangleList, false, C::Equal, blend);
         let bed = make("bed", "vs_bed", "fs_bed", &[], T::TriangleList, false, C::Less, blend);
         let line = make("line", "vs_line", "fs_line", &line_layout, T::LineList, false, C::LessEqual, blend);
         let path = make("path", "vs_path", "fs_path", &path_layout, T::TriangleList, true, C::Less, None);
@@ -545,6 +562,8 @@ impl Viewport3d {
             back,
             mesh_opaque,
             mesh_ghost,
+            mark_depth,
+            mark,
             bed,
             line,
             path,
@@ -687,7 +706,7 @@ impl Viewport3d {
                     if o.selected { 1.0 } else { 0.0 },
                     if o.overhang { 1.0 } else { 0.0 },
                     if o.model.determinant() < 0.0 { 1.0 } else { 0.0 },
-                    0.0,
+                    if o.mark { 1.0 } else { 0.0 },
                 ],
             })
             .collect();
@@ -766,10 +785,11 @@ impl Viewport3d {
             let frame = self.frame;
             if let Some(instances) = &self.instances {
                 let stride = std::mem::size_of::<InstanceRaw>() as u64;
-                for ghost_pass in [false, true] {
-                    pass.set_pipeline(if ghost_pass { &self.mesh_ghost } else { &self.mesh_opaque });
+                // Solid meshes, see-through ones, then marks in two goes.
+                for (ghost_pass, mark_pass, pipeline) in [(false, false, &self.mesh_opaque), (true, false, &self.mesh_ghost), (true, true, &self.mark_depth), (true, true, &self.mark)] {
+                    pass.set_pipeline(pipeline);
                     for (i, o) in list.objects.iter().enumerate() {
-                        if o.ghost != ghost_pass {
+                        if o.ghost != ghost_pass || o.mark != mark_pass {
                             continue;
                         }
                         let Some(m) = self.meshes.get_mut(&o.mesh_id) else { continue };

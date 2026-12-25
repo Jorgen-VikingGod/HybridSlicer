@@ -548,8 +548,11 @@ Other buttons there: **Lay a face flat** (then click a surface), **Arrange plate
   - Pillars that cross-bracing ties to a neighbour, or a kickstand props, keep their thickness down to the plate: the braces stop the sway. A pillar taller than 20 mm that stands alone gets thicker towards its foot, up to half as thick again at 50 mm, so it doesn't sway in the peel.
   - The raft keeps clear of any part of the model that stands on the plate.
 - **Keep supports off an area**: pick the *paint* tool in resin mode and paint with the *Support blocker* (Brush, Fill a whole face, or Erase). Painted areas show red, and *Add automatically* puts no tip on them or close enough to touch them, such as a face or a fine detail. A part whose lowest point is painted is held by the ring around it instead. Supports placed by hand go where you click.
-- **Place by hand**: pick the *support point* tool in the toolbar, then click the model where a support should touch it.
-  - **Highlight overhangs** (in the tool's bar, or *View*) colours the surfaces that need supports: orange just past the *Support needed from* angle, deepening to red where they face straight down. A red dot marks the lowest point of every part that starts in mid-air; it turns dim once a support holds it.
+- **Place by hand**: pick the *support point* tool in the toolbar, then click the model where a support should touch it. Shift-click a support to remove it. The tool's panel, top left of the 3D view, holds everything about supports: **Strength**, **Add automatically** and **Remove all** (the same as in the *Supports* card), and two switches.
+  - **Overhangs** (also under *View › Highlight overhangs*) colours the surfaces that need supports: orange just past the *Support needed from* angle, deepening to red where they face straight down.
+  - **Islands** puts a thin, see-through mark around the start of every part that begins in mid-air: red for one that needs a support (1 mm² or more), orange for a small one (from 0.15 mm²). What counts is how large the part gets in its first millimetre, before it joins the rest of the model: the very first layer of a round or pointed part is always tiny. The mark goes away as soon as a support tip lands on the part's first layers. The search uses the print's layer height and the printer's own pixels (a little coarser for very large models and very fine screens), and runs while you work, so it keeps up as you add or remove supports.
+  - The panel counts the islands that still need a support. **← Previous** and **Next →** step through them by height, the way they print, and turn the camera to a side where each one can be seen, with its height and how large it gets. **Add support** puts a support at the island's lowest point, with the usual ring around it (*Ring at low points*); **Support all** does that for every island in the list; **Ignore** leaves one out of the list until you close the tool. Nothing of this is saved.
+  - Specks, smaller than 0.15 mm², are often just the tip of a support and stay out of the list unless **Show specks** is on. After slicing, the *Floating parts* list (see below) judges parts by the same size and remains the final check, supports included.
   - Looking from below the plate, the raft turns see-through, so you can see the underside of the model and place supports there.
   ![Placing supports by hand](manual/images/resin-support-points.png)
 - **Keep these sizes** fixes the thickness of the supports placed so far, not their number or places. They stay when supports are added automatically. A new *Strength* or new sizes then apply only to supports added after that, so you can add light supports automatically, keep them, pick *Heavy* and place a few thick ones by hand where the model needs more. **Follow the settings** lets all of them take the print settings again.
@@ -560,7 +563,7 @@ Other buttons there: **Lay a face flat** (then click a surface), **Arrange plate
 
 **Examples:** tip 0.4 mm and contact depth 0.15 mm for minis; tip 0.8 mm for big heavy parts.
 
-**Hints:** a check warns about any part that would start in mid-air (see below); add supports by hand where it points. Use **Lift off the plate** of at least 5 mm so resin can flow under the model.
+**Hints:** a check warns about any part that would start in mid-air (see below); the *Islands* switch of the support tool shows them before slicing, and adds supports where they are needed. Use **Lift off the plate** of at least 5 mm so resin can flow under the model.
 
 ## Hollowing and drain holes
 
@@ -584,7 +587,7 @@ A closed hollow traps liquid resin, so add **drain holes**:
 
 ## Floating parts and trapped resin
 
-After slicing, **Worth checking** and the **Floating parts** list name every island that would start in mid-air, sorted into *critical*, *minor* and specks, with the area they cover and their height (step through them with *Previous / Next*, *Show this layer*). A separate check finds **resin trapped inside** a hollow print and tells you about how many millilitres would be sealed in, and to add a drain hole.
+After slicing, **Worth checking** and the **Floating parts** list name every island that would start in mid-air, sorted into *critical*, *minor* and specks, with how large each one gets in its first millimetre (the same measure as in the support tool) and its height (step through them with *Previous / Next*, *Show this layer*). A separate check finds **resin trapped inside** a hollow print and tells you about how many millilitres would be sealed in, and to add a drain hole.
 
 **Hints:** critical islands need a support; specks can be ignored. Trapped resin means a closed void: add a drain hole or open it.
 

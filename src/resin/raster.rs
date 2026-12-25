@@ -481,7 +481,11 @@ fn add_span(ev: &mut Vec<(u32, f32)>, x0: f32, x1: f32, w: usize, lo: &mut usize
 #[derive(Clone, Debug, Default)]
 pub struct IslandInfo {
     pub bbox: [u32; 4],
+    /// Its area in the layer it starts on.
     pub area_px: u64,
+    /// The largest area it reaches while it hangs free (`supports::grown_px`); until that is
+    /// looked up, the same as `area_px`.
+    pub grown_px: u64,
     /// One pixel known to be inside the island, for naming where a problem is in tests.
     #[cfg(test)]
     pub seed: (u32, u32),
@@ -536,6 +540,7 @@ pub fn find_islands(
             let e = info[id].get_or_insert(IslandInfo {
                 bbox: [s.0, y as u32, s.1, y as u32 + 1],
                 area_px: 0,
+                grown_px: 0,
                 #[cfg(test)]
                 seed: ((s.0 + s.1) / 2, y as u32),
             });
@@ -556,13 +561,58 @@ pub fn find_islands(
     }
     let mut out = Vec::new();
     for i in 0..total {
-        if let Some(e) = info[i].take() {
+        if let Some(mut e) = info[i].take() {
             if !supported[i] {
+                e.grown_px = e.area_px;
                 out.push(e);
             }
         }
     }
     out
+}
+
+/// Parts smaller than this get a second look before being called floating.
+pub const SPECK_PIXELS: u64 = 16;
+
+/// Leaves out spots of a few pixels in `cur` that are gone or joined to something in the layer
+/// above, `next`: they are noise at an edge, not the start of a part.
+pub fn drop_flickers(found: &mut Vec<IslandInfo>, cur: &[Vec<(u32, u32)>], next: &[Vec<(u32, u32)>]) {
+    found.retain(|f| f.area_px >= SPECK_PIXELS || goes_on_free(f, cur, next));
+}
+
+/// Whether something in the layer above, `next`, lies on the spot `f` of layer `cur` and on nothing else.
+fn goes_on_free(f: &IslandInfo, cur: &[Vec<(u32, u32)>], next: &[Vec<(u32, u32)>]) -> bool {
+    fn over(row: &[(u32, u32)], s: (u32, u32)) -> impl Iterator<Item = (u32, u32)> + '_ {
+        // The runs of a row stand in order.
+        row[row.partition_point(|t| t.1 <= s.0)..].iter().copied().take_while(move |t| t.0 < s.1)
+    }
+    let [x0, y0, x1, y1] = f.bbox;
+    let is_spot = |y: usize, t: (u32, u32)| (y0 as usize..y1 as usize).contains(&y) && t.0 < x1 && x0 < t.1;
+    for y in y0 as usize..(y1 as usize).min(next.len()) {
+        for start in over(&next[y], (x0, x1)) {
+            // Everything joined to it, until that rests on something.
+            let mut seen = ahash::AHashSet::from_iter([(y, start)]);
+            let mut free = true;
+            let mut todo = vec![(y, start)];
+            while let Some((y, s)) = todo.pop() {
+                if over(&cur[y], s).any(|t| !is_spot(y, t)) {
+                    free = false;
+                    break;
+                }
+                for y2 in [y.wrapping_sub(1), y + 1] {
+                    for t in next.get(y2).into_iter().flat_map(|r| over(r, s)) {
+                        if seen.insert((y2, t)) {
+                            todo.push((y2, t));
+                        }
+                    }
+                }
+            }
+            if free {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -680,6 +730,18 @@ mod tests {
         assert_eq!(found[0].bbox, [10, 0, 12, 2]);
         assert_eq!(found[0].area_px, 4);
         assert_eq!(find_islands(&cur, None).len(), 2);
+        // A spot counts when it goes on by itself in the next layer, and not when it is gone
+        // there, or joined to the rest, also by a way round with two runs above the spot.
+        let spot = |next: [Vec<(u32, u32)>; 3]| {
+            let cur = vec![vec![], vec![(2, 8), (20, 40)], vec![]];
+            let mut found = vec![IslandInfo { bbox: [2, 1, 8, 2], area_px: 6, grown_px: 6, ..Default::default() }];
+            drop_flickers(&mut found, &cur, &next);
+            found.len()
+        };
+        assert_eq!(spot([vec![], vec![(1, 9), (20, 40)], vec![(1, 9)]]), 1);
+        assert_eq!(spot([vec![], vec![(20, 40)], vec![]]), 0);
+        assert_eq!(spot([vec![], vec![(1, 40)], vec![]]), 0);
+        assert_eq!(spot([vec![(6, 30)], vec![(2, 4), (5, 8), (20, 40)], vec![(3, 6)]]), 0);
     }
 
     #[test]

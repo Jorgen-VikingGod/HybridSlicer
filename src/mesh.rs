@@ -1083,75 +1083,141 @@ struct BvhNode {
     count: u32,
 }
 
-impl Bvh {
-    pub fn new(mesh: &Mesh) -> Self {
-        let tris: Vec<[Vec3; 3]> = (0..mesh.t.len()).map(|i| mesh.tri(i)).collect();
-        let centers: Vec<Vec3> = tris.iter().map(|t| (t[0] + t[1] + t[2]) / 3.0).collect();
-        let bounds: Vec<(Vec3, Vec3)> = tris
-            .iter()
-            .map(|t| (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2])))
-            .collect();
-        let mut order: Vec<u32> = (0..tris.len() as u32).collect();
-        let mut nodes = Vec::with_capacity(tris.len().max(1));
-        nodes.push(BvhNode {
-            min: Vec3::ZERO,
-            max: Vec3::ZERO,
-            start: 0,
-            count: 0,
-        });
-        let mut stack = vec![(0usize, 0usize, tris.len())];
-        while let Some((ni, a, b)) = stack.pop() {
-            let mut mn = Vec3::splat(f32::MAX);
-            let mut mx = Vec3::splat(f32::MIN);
-            let mut cmn = Vec3::splat(f32::MAX);
-            let mut cmx = Vec3::splat(f32::MIN);
-            for &i in &order[a..b] {
-                mn = mn.min(bounds[i as usize].0);
-                mx = mx.max(bounds[i as usize].1);
-                cmn = cmn.min(centers[i as usize]);
-                cmx = cmx.max(centers[i as usize]);
-            }
-            nodes[ni].min = mn;
-            nodes[ni].max = mx;
-            if b - a <= 8 {
-                nodes[ni].start = a as u32;
-                nodes[ni].count = (b - a) as u32;
+/// One triangle's box and middle, for building the tree.
+struct TriBox {
+    min: Vec3,
+    max: Vec3,
+    center: Vec3,
+}
+
+/// The triangles in an order that keeps neighbours in space together: along a curve that fills
+/// one corner of the model's box after the other (Morton order).
+fn near_order(boxes: &[TriBox]) -> Vec<u32> {
+    let far = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    let (lo, hi) = boxes.par_iter().fold(|| far, |(lo, hi), b| (lo.min(b.center), hi.max(b.center))).reduce(|| far, |a, b| (a.0.min(b.0), a.1.max(b.1)));
+    let scale = 1023.0 / (hi - lo).max_element().max(1e-6);
+    // Ten bits of a number, with two gaps after each for the other two axes.
+    let spread = |v: f32| (0..10).fold(0u64, |out, bit| out | ((v as u64 >> bit) & 1) << (3 * bit));
+    let mut keys: Vec<u64> = boxes
+        .par_iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let p = (b.center - lo) * scale;
+            (spread(p.x) << 2 | spread(p.y) << 1 | spread(p.z)) << 32 | i as u64
+        })
+        .collect();
+    keys.par_sort_unstable();
+    keys.par_iter().map(|k| *k as u32).collect()
+}
+
+/// The box around some triangles, and the box around their middles.
+fn bvh_bounds(boxes: &[TriBox], part: &[u32]) -> [(Vec3, Vec3); 2] {
+    let far = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    part.iter().fold([far, far], |[all, mid], &i| {
+        let b = &boxes[i as usize];
+        [(all.0.min(b.min), all.1.max(b.max)), (mid.0.min(b.center), mid.1.max(b.center))]
+    })
+}
+
+/// From how many triangles on the tree is built on several cores.
+const BVH_LARGE: usize = 4096;
+
+/// Splits triangles in two equal halves along the longest side of the box around their middles.
+fn bvh_split<'a>(boxes: &[TriBox], order: &'a mut [u32], mid: (Vec3, Vec3), sorted: bool) -> (&'a mut [u32], &'a mut [u32]) {
+    if sorted {
+        return order.split_at_mut(order.len() / 2);
+    }
+    let ext = mid.1 - mid.0;
+    let axis = if ext.x > ext.y && ext.x > ext.z {
+        0
+    } else if ext.y > ext.z {
+        1
+    } else {
+        2
+    };
+    let m = order.len() / 2;
+    let key = |i: u32| boxes[i as usize].center[axis];
+    if order.len() > BVH_LARGE {
+        // Side by side in memory, the many keys compare much faster than looked up one by one.
+        let mut keyed: Vec<(f32, u32)> = order.par_iter().map(|&i| (key(i), i)).collect();
+        keyed.select_nth_unstable_by(m, |x, y| x.0.total_cmp(&y.0));
+        order.par_iter_mut().zip(&keyed).for_each(|(o, k)| *o = k.1);
+    } else {
+        order.select_nth_unstable_by(m, |x, y| key(*x).total_cmp(&key(*y)));
+    }
+    order.split_at_mut(m)
+}
+
+/// The nodes over the triangles in `order`, which starts at `at` in the whole list, the top one
+/// first. Large halves are built side by side on all cores. `sorted`: neighbours in `order` are
+/// neighbours in space already, so halving the list is enough.
+fn bvh_nodes(boxes: &[TriBox], order: &mut [u32], at: usize, sorted: bool) -> Vec<BvhNode> {
+    if order.len() <= BVH_LARGE {
+        let empty = BvhNode { min: Vec3::ZERO, max: Vec3::ZERO, start: 0, count: 0 };
+        let mut nodes = Vec::with_capacity(order.len() / 2 + 1);
+        nodes.push(empty);
+        let mut stack = vec![(0usize, at, order)];
+        while let Some((ni, at, part)) = stack.pop() {
+            let [(min, max), mid] = bvh_bounds(boxes, part);
+            if part.len() <= 8 {
+                nodes[ni] = BvhNode { min, max, start: at as u32, count: part.len() as u32 };
                 continue;
             }
-            let ext = cmx - cmn;
-            let axis = if ext.x > ext.y && ext.x > ext.z {
-                0
-            } else if ext.y > ext.z {
-                1
-            } else {
-                2
-            };
-            let m = (a + b) / 2;
-            order[a..b].select_nth_unstable_by(m - a, |x, y| {
-                centers[*x as usize][axis].total_cmp(&centers[*y as usize][axis])
-            });
             let left = nodes.len();
-            nodes.push(BvhNode {
-                min: Vec3::ZERO,
-                max: Vec3::ZERO,
-                start: 0,
-                count: 0,
-            });
-            nodes.push(BvhNode {
-                min: Vec3::ZERO,
-                max: Vec3::ZERO,
-                start: 0,
-                count: 0,
-            });
-            nodes[ni].start = left as u32;
-            nodes[ni].count = 0;
-            stack.push((left, a, m));
-            stack.push((left + 1, m, b));
+            nodes[ni] = BvhNode { min, max, start: left as u32, count: 0 };
+            nodes.extend([empty, empty]);
+            let (a, b) = bvh_split(boxes, part, mid, sorted);
+            let half = at + a.len();
+            stack.push((left, at, a));
+            stack.push((left + 1, half, b));
         }
+        return nodes;
+    }
+    let join = |a: (Vec3, Vec3), b: (Vec3, Vec3)| (a.0.min(b.0), a.1.max(b.1));
+    let [(min, max), mid] = order.par_chunks(BVH_LARGE).map(|p| bvh_bounds(boxes, p)).reduce(|| bvh_bounds(boxes, &[]), |a, b| [join(a[0], b[0]), join(a[1], b[1])]);
+    let (a, b) = bvh_split(boxes, order, mid, sorted);
+    let half = at + a.len();
+    let (left, right) = rayon::join(|| bvh_nodes(boxes, a, at, sorted), || bvh_nodes(boxes, b, half, sorted));
+    // The two halves' top nodes stand side by side, then come the rest of the left and of the right.
+    let moved = |n: &BvhNode, by: usize| if n.count == 0 { BvhNode { start: n.start + by as u32, ..*n } } else { *n };
+    let (dl, dr) = (2, 1 + left.len());
+    let mut nodes = Vec::with_capacity(1 + left.len() + right.len());
+    nodes.extend([BvhNode { min, max, start: 1, count: 0 }, moved(&left[0], dl), moved(&right[0], dr)]);
+    nodes.extend(left[1..].iter().map(|n| moved(n, dl)));
+    nodes.extend(right[1..].iter().map(|n| moved(n, dr)));
+    nodes
+}
+
+impl Bvh {
+    pub fn new(mesh: &Mesh) -> Self {
+        Self::build(mesh, false)
+    }
+
+    /// Finds the same as `new`, built in much less time; each ray then takes a little longer.
+    /// For a look at a model that is over soon.
+    pub fn quick(mesh: &Mesh) -> Self {
+        Self::build(mesh, true)
+    }
+
+    fn build(mesh: &Mesh, quick: bool) -> Self {
+        let tris: Vec<[Vec3; 3]> = (0..mesh.t.len()).into_par_iter().map(|i| mesh.tri(i)).collect();
+        let boxes: Vec<TriBox> = tris.par_iter().map(|t| TriBox { min: t[0].min(t[1]).min(t[2]), max: t[0].max(t[1]).max(t[2]), center: (t[0] + t[1] + t[2]) / 3.0 }).collect();
+        let mut order: Vec<u32> = if quick { near_order(&boxes) } else { (0..tris.len() as u32).collect() };
+        let nodes = bvh_nodes(&boxes, &mut order, 0, quick);
         Self { nodes, order, tris }
     }
 
+    /// The nearest thing a ray hits.
     pub fn cast(&self, origin: Vec3, dir: Vec3, t_max: f32) -> Option<Hit> {
+        self.walk::<false>(origin, dir, t_max)
+    }
+
+    /// Whether anything at all is in a ray's way. Quicker than `cast`: it stops at the first hit.
+    pub fn blocked(&self, origin: Vec3, dir: Vec3, t_max: f32) -> bool {
+        self.walk::<true>(origin, dir, t_max).is_some()
+    }
+
+    fn walk<const ANY: bool>(&self, origin: Vec3, dir: Vec3, t_max: f32) -> Option<Hit> {
         if self.tris.is_empty() {
             return None;
         }
@@ -1204,6 +1270,9 @@ impl Bvh {
                             point: origin + dir * t,
                             normal: e1.cross(e2).normalize_or_zero(),
                         });
+                        if ANY {
+                            return best;
+                        }
                     }
                 }
             }
@@ -1318,6 +1387,30 @@ pub fn make_sphere(center: Vec3, r: f32, segs: usize, rings: usize) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rays_find_every_part_of_a_large_mesh() {
+        // Large enough that the tree is built in several pieces side by side.
+        let ball = make_sphere(Vec3::new(3.0, -2.0, 5.0), 10.0, 200, 200);
+        assert!(ball.t.len() > BVH_LARGE * 8);
+        for bvh in [Bvh::new(&ball), Bvh::quick(&ball)] {
+            let mut order = bvh.order.clone();
+            order.sort_unstable();
+            assert!(order.iter().enumerate().all(|(i, o)| i == *o as usize), "each triangle once");
+            assert_eq!(bvh.nodes.iter().map(|n| n.count as usize).sum::<usize>(), ball.t.len());
+            for i in (0..ball.t.len()).step_by(7) {
+                let t = ball.tri(i);
+                let middle = (t[0] + t[1] + t[2]) / 3.0;
+                let out = ball.tri_normal(i);
+                if out.length() < 0.5 {
+                    continue;
+                }
+                let hit = bvh.cast(middle + out, -out, 1.5).expect("a hit");
+                assert!(hit.point.distance(middle) < 1e-3, "{middle:?} {:?}", hit.point);
+                assert!(bvh.blocked(middle + out, -out, 1.5) && !bvh.blocked(middle + out, out, 1.5));
+            }
+        }
+    }
 
     #[test]
     fn box_is_clean() {
