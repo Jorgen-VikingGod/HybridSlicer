@@ -2791,6 +2791,36 @@ fn older_marlin_repetier_and_smoothieware_get_their_own_commands() {
 }
 
 #[test]
+fn scripts_brought_over_from_orcaslicer_are_filled_in() {
+    // Start and end scripts as an OrcaSlicer Neptune 4 Pro profile writes them: a bed mesh
+    // over the print, and an end that lifts by how tall the print is.
+    let mut j = job(centered(make_box(Vec3::new(40.0, 20.0, 3.0))), FdmProcess { layer_height: 0.2, first_layer_height: 0.2, ..FdmProcess::default() });
+    j.printer.firmware = Firmware::Klipper;
+    j.printer.height = 265.0;
+    j.printer.start_gcode = "G28\nBED_MESH_CALIBRATE mesh_min={adaptive_bed_mesh_min[0]},{adaptive_bed_mesh_min[1]} mesh_max={adaptive_bed_mesh_max[0]},{adaptive_bed_mesh_max[1]} ALGORITHM=[bed_mesh_algo] PROBE_COUNT={bed_mesh_probe_count[0]},{bed_mesh_probe_count[1]}\nSET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count]\n{if filament_type[initial_extruder]==\"PLA\"}M106 P3 S0{else}M106 P3 S200{endif}".into();
+    j.printer.end_gcode = "{if max_layer_z < printable_height}G1 Z{z_offset+min(max_layer_z+2, printable_height)} F600 ; up{endif}\nG1 X5 Y{print_bed_max[1]*0.8} F{travel_speed*60} ; present print\n{if max_layer_z < printable_height-10}G1 Z{z_offset+min(max_layer_z+20, printable_height-10)} F600{endif}\n{if max_layer_z < printable_height*0.6}G1 Z{printable_height*0.6} F600{endif}".into();
+    j.filaments[0].kind = "PLA".into();
+    let res = slice(&j, &Progress::default()).unwrap();
+    let g = &res.gcode;
+    assert!(res.warnings.iter().all(|w| !w.contains("script")), "{:?}", res.warnings);
+    let start = &g[g.find("G28").unwrap()..];
+    let end = &g[g.rfind("M73 P100").unwrap()..];
+    for part in [start.split("\nG90\n").next().unwrap(), end] {
+        assert!(!part.contains(['{', '[']), "nothing may stay unfilled: {part}");
+    }
+    // The mesh covers the box and 5 mm round it, with points about every 50 mm.
+    let (lo, hi) = j.objects[0].mesh.bounds();
+    let mesh = format!("BED_MESH_CALIBRATE mesh_min={},{} mesh_max={},{} ALGORITHM=lagrange PROBE_COUNT=3,3", lo.x - 5.0, lo.y - 5.0, hi.x + 5.0, hi.y + 5.0);
+    assert!(start.contains(&mesh), "{}", &start[..300]);
+    assert!(start.contains("SET_PRINT_STATS_INFO TOTAL_LAYER=15\n"));
+    assert!(start.contains("M106 P3 S0\n") && !start.contains("S200"));
+    // The box is 3 mm tall: up 2 mm, show the print, up 20 mm, then to 60% of the height.
+    let travel = j.process.speed_travel * 60.0;
+    let want = format!("G1 Z5 F600 ; up\nG1 X5 Y{} F{travel} ; present print\nG1 Z23 F600\nG1 Z159 F600", j.printer.bed_y * 0.8);
+    assert!(end.contains(&want), "{end}");
+}
+
+#[test]
 fn layer_scripts_chamber_and_bed_mesh_follow_the_settings() {
     let mut j = job(centered(make_box(Vec3::new(20.0, 10.0, 1.0))), FdmProcess { layer_height: 0.2, first_layer_height: 0.2, ..FdmProcess::default() });
     j.printer.end_gcode = String::new();

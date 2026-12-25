@@ -2,6 +2,7 @@
 
 use super::plan::Plan;
 use super::writer::{Mv, Writer};
+use super::template::{self, Vars};
 use super::thumbnails::{self, ThumbFormat};
 use super::{bead_area, bead_spacing, ExPath, Feature, FdmJob, FdmResult, LayerAction, LayerActionKind, ZChange};
 use crate::geom;
@@ -31,17 +32,21 @@ fn chamber_temp(job: &FdmJob) -> f32 {
     job.filaments.iter().map(|f| f.chamber_temp).fold(0.0, f32::max)
 }
 
-/// The printed area on the bed in the printer's coordinates, a little larger than the
-/// models, kept on the bed: (x0, y0, x1, y1).
-fn print_area(job: &FdmJob, origin: DVec2) -> Option<[f64; 4]> {
+/// Where the models sit on the bed, seen from above, in the slicer's coordinates:
+/// (x0, y0, x1, y1).
+fn model_bounds(job: &FdmJob) -> Option<[f64; 4]> {
     let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     for o in &job.objects {
         let (lo, hi) = o.mesh.bounds();
         b = [b[0].min(lo.x as f64), b[1].min(lo.y as f64), b[2].max(hi.x as f64), b[3].max(hi.y as f64)];
     }
-    if b[0] > b[2] {
-        return None;
-    }
+    (b[0] <= b[2]).then_some(b)
+}
+
+/// The printed area on the bed in the printer's coordinates, a little larger than the
+/// models, kept on the bed: (x0, y0, x1, y1).
+fn print_area(job: &FdmJob, origin: DVec2) -> Option<[f64; 4]> {
+    let b = model_bounds(job)?;
     const MARGIN: f64 = 5.0;
     let (bx, by) = (job.printer.bed_x as f64, job.printer.bed_y as f64);
     Some([(b[0] - MARGIN).max(0.0) + origin.x, (b[1] - MARGIN).max(0.0) + origin.y, (b[2] + MARGIN).min(bx) + origin.x, (b[3] + MARGIN).min(by) + origin.y])
@@ -83,8 +88,88 @@ fn adaptive_mesh(script: &str, fw: Firmware, area: [f64; 4]) -> String {
 }
 
 /// A layer script with the layer's number (from 1) and height filled in.
-fn layer_script(template: &str, job: &FdmJob, num: u32, z: f64) -> String {
-    substitute(template, job).replace("{layer_num}", &num.to_string()).replace("{layer_z}", &format!("{z:.3}"))
+fn layer_script(w: &mut Writer, template: &str, num: u32, z: f64) -> String {
+    let s = substitute(template, w.job).replace("{layer_num}", &num.to_string()).replace("{layer_z}", &format!("{z:.3}"));
+    let mut layer = Vars::default();
+    layer.num("layer_num", num as f64);
+    layer.num("layer_z", z);
+    let mut warnings = Vec::new();
+    let s = template::fill(&s, &[&layer, &w.script_vars], &mut warnings);
+    // The same script runs on every layer: say what's wrong with it once.
+    for m in warnings {
+        if !w.result.warnings.contains(&m) {
+            w.result.warnings.push(m);
+        }
+    }
+    s
+}
+
+/// What the printer's scripts can use (see `template`): the names HybridSlicer's own scripts
+/// use, so they work inside sums and {if} too, and the names scripts from OrcaSlicer, Bambu
+/// Studio and PrusaSlicer use. Layer numbers count from 1, as in `{layer_num}`.
+fn script_vars(job: &FdmJob, plan: &Plan, origin: DVec2, tool: usize) -> Vars {
+    let pr = &job.printer;
+    let p = &job.process;
+    let fs = &job.filaments;
+    let f = &fs[0];
+    let mut v = Vars::default();
+    let each = |get: fn(&crate::profiles::Filament) -> f32| fs.iter().map(move |f| get(f) as f64).collect::<Vec<_>>();
+    v.num("bed_temp", f.bed_first as f64);
+    v.num("nozzle_temp", f.nozzle_first as f64);
+    v.num("bed_x", pr.bed_x as f64);
+    v.num("bed_y", pr.bed_y as f64);
+    v.num("height", pr.height as f64);
+    v.num("layer_height", p.layer_height as f64);
+    v.num("chamber_temp", chamber_temp(job) as f64);
+    v.set("filament_type", template::Value::List(fs.iter().map(|f| template::Value::Text(f.kind.clone())).collect()));
+    for name in ["nozzle_temperature", "temperature"] {
+        v.nums(name, each(|f| f.nozzle));
+    }
+    for name in ["nozzle_temperature_initial_layer", "first_layer_temperature"] {
+        v.nums(name, each(|f| f.nozzle_first));
+    }
+    v.nums("bed_temperature", each(|f| f.bed));
+    for name in ["bed_temperature_initial_layer", "first_layer_bed_temperature"] {
+        v.nums(name, each(|f| f.bed_first));
+    }
+    v.num("bed_temperature_initial_layer_single", f.bed_first as f64);
+    for name in ["initial_extruder", "initial_tool", "current_extruder"] {
+        v.num(name, tool as f64);
+    }
+    for name in ["initial_layer_print_height", "first_layer_height"] {
+        v.num(name, p.first_layer_height as f64);
+    }
+    let tools = (pr.extruders.max(1) as usize).max(fs.len());
+    v.nums("nozzle_diameter", (0..tools).map(|t| pr.tool_nozzles.get(t).copied().unwrap_or(pr.nozzle) as f64));
+    v.nums("print_bed_min", [origin.x, origin.y]);
+    v.nums("print_bed_max", [origin.x + pr.bed_x as f64, origin.y + pr.bed_y as f64]);
+    v.num("printable_height", pr.height as f64);
+    v.num("travel_speed", p.speed_travel as f64);
+    // Orca's own nozzle height correction; HybridSlicer has none.
+    v.num("z_offset", 0.0);
+    v.num("max_layer_z", plan.layers.last().map(|l| l.z).unwrap_or(0.0) + plan.z_shift);
+    v.num("total_layer_count", (plan.layers.len() + plan.raft.len()) as f64);
+    v.text("printer_model", &pr.name);
+    if let (Some(b), Some(a)) = (model_bounds(job), print_area(job, origin)) {
+        v.nums("first_layer_print_min", [b[0] + origin.x, b[1] + origin.y]);
+        v.nums("first_layer_print_max", [b[2] + origin.x, b[3] + origin.y]);
+        v.nums("adaptive_bed_mesh_min", [a[0], a[1]]);
+        v.nums("adaptive_bed_mesh_max", [a[2], a[3]]);
+        for (name, x) in [("print_min_x", a[0]), ("print_min_y", a[1]), ("print_max_x", a[2]), ("print_max_y", a[3])] {
+            v.num(name, x);
+        }
+        // About one probe point every 50 mm. Klipper's bicubic mesh needs at least four
+        // points each way and its lagrange mesh at most six, so pick the one that fits.
+        let count = |span: f64| ((span / 50.0).ceil() + 1.0).clamp(3.0, 7.0);
+        let (mut nx, mut ny) = (count(a[2] - a[0]), count(a[3] - a[1]));
+        let bicubic = nx.min(ny) >= 4.0;
+        if !bicubic {
+            (nx, ny) = (nx.min(6.0), ny.min(6.0));
+        }
+        v.nums("bed_mesh_probe_count", [nx, ny]);
+        v.text("bed_mesh_algo", if bicubic { "bicubic" } else { "lagrange" });
+    }
+    v
 }
 
 /// The name to offer when saving the print, from the printer's template.
@@ -336,13 +421,14 @@ fn file_header(job: &FdmJob, plan: &Plan) -> String {
 /// The printer's own lines around a layer change: one set before the nozzle rises,
 /// the other once it is at the new height.
 fn layer_scripts(w: &mut Writer, num: u32, z: f64) {
-    let pr = &w.job.printer;
+    let job = w.job;
+    let pr = &job.printer;
     if !pr.before_layer_gcode.trim().is_empty() {
-        let s = layer_script(&pr.before_layer_gcode, w.job, num, z);
+        let s = layer_script(w, &pr.before_layer_gcode, num, z);
         let _ = writeln!(w.chunk, "{}", s.trim_end());
     }
     if !pr.layer_gcode.trim().is_empty() {
-        let s = layer_script(&pr.layer_gcode, w.job, num, z);
+        let s = layer_script(w, &pr.layer_gcode, num, z);
         // Above the new layer is as wrong as below it: the script expects the layer's height.
         if (w.pos.z - z).abs() > 1e-6 {
             w.retract();
@@ -446,6 +532,7 @@ pub fn write(job: &FdmJob, plan: &Plan, progress: &Progress) -> Result<FdmResult
     let start_tool = if job.objects.is_empty() { 0 } else { tool_of(0) };
     let mut w = Writer {
         job,
+        script_vars: script_vars(job, plan, origin, start_tool),
         moves: Vec::with_capacity(1024),
         pos: DVec3::ZERO,
         tool: start_tool,
@@ -519,6 +606,8 @@ pub fn write(job: &FdmJob, plan: &Plan, progress: &Progress) -> Result<FdmResult
             script = adaptive_mesh(&script, printer.firmware, a);
         }
     }
+    let script = template::fill(&script, &[&w.script_vars], &mut w.result.warnings);
+    let end_script = template::fill(&substitute(&printer.end_gcode, job), &[&w.script_vars], &mut w.result.warnings);
     start.push_str(&script);
     start.push('\n');
     start.push_str("G90\n");
@@ -885,7 +974,7 @@ pub fn write(job: &FdmJob, plan: &Plan, progress: &Progress) -> Result<FdmResult
         done += *t;
     }
     let _ = writeln!(out, "M73 P100 R0");
-    out.push_str(&substitute(&printer.end_gcode, job));
+    out.push_str(&end_script);
     out.push('\n');
     result.gcode = out;
     Ok(result)

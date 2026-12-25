@@ -75,6 +75,8 @@ fn push_u64(out: &mut String, mut v: u64) {
 /// A tool position plus what the printer currently believes.
 pub(super) struct Writer<'a> {
     pub job: &'a FdmJob,
+    /// What the printer's scripts can use for this print (`template::fill`).
+    pub script_vars: super::template::Vars,
     pub moves: Vec<Mv>,
     pub pos: DVec3,
     pub tool: usize,

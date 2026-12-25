@@ -127,6 +127,8 @@ HybridSlicer slices models for **filament (FDM)** printers and **resin (MSLA)** 
 
 **Scripts** in the printer window can use `{bed_temp}`, `{nozzle_temp}`, `{bed_x}`, `{bed_y}`, `{height}`, `{layer_height}`, `{filament_type}`, `{nozzle_temp-50}` and `{tool}` (in the tool change script).
 
+Scripts written for OrcaSlicer, Bambu Studio or PrusaSlicer work as they are. Their placeholders in `{...}` or `[...]` are filled in, sums such as `{print_bed_max[1]*0.8}` or `{min(max_layer_z+2, printable_height)}` are worked out, and `{if ...}`, `{elsif ...}`, `{else}`, `{endif}` blocks print the right part. That covers the bed mesh over the print (`adaptive_bed_mesh_min`, `adaptive_bed_mesh_max`, `bed_mesh_probe_count`, `bed_mesh_algo`), the print's height (`max_layer_z`, `total_layer_count`), the bed (`print_bed_min`, `print_bed_max`, `printable_height`) and the temperatures, nozzle and filament of each tool. Layer numbers count from 1, as in `{layer_num}`. A line with a placeholder HybridSlicer doesn't know is turned into a comment, so the printer never gets text it can't read, and the slice shows a warning naming it. Placeholders inside a comment are left as they are.
+
 **Hints**
 - Start from the preset closest to what you want, change one thing at a time, and save it under your own name.
 - A setting with a small arrow beside it is not at the preset's value; click the arrow to go back.
@@ -149,7 +151,7 @@ If OrcaSlicer or Bambu Studio is installed on the computer, **Add printer from l
 - Choose several files at once; a preset that inherits from another is completed from the files you picked.
 - A report lists parent presets that were missing (their settings come from our defaults) and settings that have no counterpart here. Nothing is dropped silently.
 - Imported presets never replace built-in ones; a clashing name gets "(imported)" added.
-- Start and end scripts are copied; a few placeholders are translated (bed and nozzle temperature, filament type, layer height). Check other placeholders by hand before printing.
+- Start and end scripts are copied as they are; their placeholders are filled in when you slice (see *Scripts* above). If the slice warns about a placeholder it doesn't know, change that line in the printer's scripts.
 
 ## Layers and line width
 
