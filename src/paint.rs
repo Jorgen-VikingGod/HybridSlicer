@@ -170,11 +170,8 @@ pub fn brush_with(mesh: &mut Mesh, paint: &mut Vec<u8>, follow: &mut [&mut Vec<u
     let radius = radius.max(0.05);
     refine_near_with(mesh, paint, follow, centre, radius, (radius * 0.5).max(0.25));
     let cand = near_triangles(mesh, centre, radius * 1.05);
-    if cand.is_empty() {
-        return 0;
-    }
     // The triangle the brush sits on is the nearest one.
-    let start = *cand
+    let nearest = cand
         .iter()
         .min_by(|&&x, &&y| {
             let d = |i: usize| {
@@ -182,8 +179,8 @@ pub fn brush_with(mesh: &mut Mesh, paint: &mut Vec<u8>, follow: &mut [&mut Vec<u
                 closest_on_triangle(centre, a, b, c).distance_squared(centre)
             };
             d(x).total_cmp(&d(y))
-        })
-        .unwrap();
+        });
+    let Some(&start) = nearest else { return 0 };
     let mut by_edge: AHashMap<u64, Vec<usize>> = AHashMap::new();
     for &ti in &cand {
         let t = mesh.t[ti];

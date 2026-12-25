@@ -397,8 +397,7 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
         let nb = PlaneBuckets::new(&job.negative, &zs_sub);
         (zs_sub, b, nb)
     });
-    let sub_segments = |i: usize, j: usize| -> (Vec<[f32; 4]>, Vec<[f32; 4]>) {
-        let (zs_sub, b, nb) = sub.as_ref().expect("only used for Z smoothing");
+    let sub_segments = |(zs_sub, b, nb): &(Vec<f64>, PlaneBuckets, PlaneBuckets), i: usize, j: usize| -> (Vec<[f32; 4]>, Vec<[f32; 4]>) {
         let s = i * k + j;
         let pos = if foot > 0.0 && i < bottom {
             compensated_segments(&job.solid, &b.by_plane[s], zs_sub[s], foot)
@@ -439,9 +438,9 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
                 return Err("Cancelled".into());
             }
             let end = (start + batch).min(n);
-            if k > 1 {
+            if let Some(sub) = &sub {
                 // Z smoothing: the card draws each layer at its k heights and blends them.
-                let prepared: Vec<Vec<(Vec<[f32; 4]>, Vec<[f32; 4]>)>> = (start..end).into_par_iter().map(|i| (0..k).map(|j| sub_segments(i, j)).collect()).collect();
+                let prepared: Vec<Vec<(Vec<[f32; 4]>, Vec<[f32; 4]>)>> = (start..end).into_par_iter().map(|i| (0..k).map(|j| sub_segments(sub, i, j)).collect()).collect();
                 for subs in &prepared {
                     layers.push(g.render_blend(&mut state, subs, &spec, &table)?);
                 }
@@ -465,10 +464,10 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
                     cancel_seen.store(true, std::sync::atomic::Ordering::Relaxed);
                     return LayerImage::default();
                 }
-                let img = if sub.is_some() {
+                let img = if let Some(sub) = &sub {
                     let pics: Vec<LayerImage> = (0..k)
                         .map(|j| {
-                            let (pos, neg) = sub_segments(i, j);
+                            let (pos, neg) = sub_segments(sub, i, j);
                             raster::raster_cpu_with(scratch, &pos, &neg, &spec)
                         })
                         .collect();

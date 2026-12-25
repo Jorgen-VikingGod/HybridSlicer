@@ -263,7 +263,7 @@ pub fn build(job: &ResinJob, res: &ResinResult, thumb: Option<&Thumbnail>, progr
         return Err(format!("internal error: header is {} bytes", f.0.len()));
     }
     if v5 {
-        return Ok(v5_body(f, job, res, waits));
+        return Ok(v5_body(f, job, res, &spec, waits));
     }
 
     // ---- layers
@@ -305,8 +305,7 @@ const V5_END_PAD: u64 = 14;
 const V5_END_BLOB: usize = 142;
 
 /// The tables, layer records, packed layers and the MD5 check that follow the header.
-fn v5_body(mut f: Out, job: &ResinJob, res: &ResinResult, waits: bool) -> Vec<u8> {
-    let spec = res.spec.expect("sliced");
+fn v5_body(mut f: Out, job: &ResinJob, res: &ResinResult, spec: &super::raster::RasterSpec, waits: bool) -> Vec<u8> {
     let p = &job.process;
     let (w, h) = (spec.width as u64, spec.height as u64);
     let parts: Vec<[Vec<u8>; V5_PARTS]> = res.layers.par_iter().map(|img| v5_split(img, w, h).map(|runs| v5_pack(&runs))).collect();

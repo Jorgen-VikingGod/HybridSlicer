@@ -100,10 +100,11 @@ pub fn cycle_from_ratio(shares: &[(u8, f32)], max_len: usize) -> Vec<u8> {
             }
         }
         while counts.iter().sum::<usize>() < len {
-            let i = (0..counts.len())
-                .max_by(|&a, &b| (want[a] - counts[a] as f32 / len as f32).total_cmp(&(want[b] - counts[b] as f32 / len as f32)))
-                .unwrap();
-            counts[i] += 1;
+            let furthest = (0..counts.len()).max_by(|&a, &b| (want[a] - counts[a] as f32 / len as f32).total_cmp(&(want[b] - counts[b] as f32 / len as f32)));
+            match furthest {
+                Some(i) => counts[i] += 1,
+                None => break,
+            }
         }
         if counts.iter().sum::<usize>() != len {
             continue;
@@ -114,19 +115,19 @@ pub fn cycle_from_ratio(shares: &[(u8, f32)], max_len: usize) -> Vec<u8> {
             best = Some((err, len, counts));
         }
     }
-    let (_, len, counts) = best.unwrap();
+    let Some((_, len, counts)) = best else { return Vec::new() };
     // Spread them out: each layer goes to the tool furthest behind its share.
     let mut given = vec![0usize; counts.len()];
     let mut out = Vec::with_capacity(len);
     for step in 1..=len {
-        let i = (0..counts.len())
+        let next = (0..counts.len())
             .filter(|&i| given[i] < counts[i])
             .max_by(|&a, &b| {
                 let da = counts[a] as f32 * step as f32 / len as f32 - given[a] as f32;
                 let db = counts[b] as f32 * step as f32 / len as f32 - given[b] as f32;
                 da.total_cmp(&db).then(b.cmp(&a))
-            })
-            .unwrap();
+            });
+        let Some(i) = next else { break };
         given[i] += 1;
         out.push(used[i].0);
     }

@@ -5,6 +5,13 @@
 // it, and closing one can't take the slicer down with it.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// Outside the tests, a case that "can't happen" is handled or returned as an error, not
+// turned into a crash. Checked by `cargo clippy --locked -- -A clippy::all`.
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable, clippy::todo, clippy::unimplemented)
+)]
+
 mod adapter;
 mod agent;
 mod app;

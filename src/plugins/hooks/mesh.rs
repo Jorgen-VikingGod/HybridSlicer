@@ -42,7 +42,8 @@ pub fn decode(b: &[u8]) -> Result<Mesh, String> {
     if b.len() < 12 || &b[0..4] != MAGIC {
         return Err("the model doesn't start with \"HSM1\"".into());
     }
-    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let four = |at: usize| [b[at], b[at + 1], b[at + 2], b[at + 3]];
+    let word = |at: usize| u32::from_le_bytes(four(at));
     let (nv, nt) = (word(4) as usize, word(8) as usize);
     if nt == 0 {
         return Err("the model has no triangles".into());
@@ -56,7 +57,7 @@ pub fn decode(b: &[u8]) -> Result<Mesh, String> {
     let mut m = Mesh { v: Vec::with_capacity(nv), t: Vec::with_capacity(nt) };
     for k in 0..nv {
         let at = 12 + k * 12;
-        let c = |i: usize| f32::from_le_bytes(b[at + i * 4..at + i * 4 + 4].try_into().unwrap());
+        let c = |i: usize| f32::from_le_bytes(four(at + i * 4));
         let v = Vec3::new(c(0), c(1), c(2));
         if !v.is_finite() || v.abs().max_element() > 1e5 {
             return Err("every point must be within 100 m".into());

@@ -253,7 +253,7 @@ pub fn encode_into(w: &mut RleWriter, pixels: &[u8]) {
         let mut j = i + 1;
         if v == 0 {
             // Most of a layer is black; scan it in big strides.
-            while j + 8 <= n && u64::from_ne_bytes(pixels[j..j + 8].try_into().unwrap()) == 0 {
+            while pixels[j..].first_chunk().is_some_and(|w| u64::from_ne_bytes(*w) == 0) {
                 j += 8;
             }
         }

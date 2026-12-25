@@ -606,13 +606,10 @@ impl Viewport3d {
         }
     }
 
-    fn ensure_target(&mut self, size: [u32; 2]) -> bool {
-        if self.target.as_ref().map(|t| t.size == size).unwrap_or(false) {
-            return false;
-        }
+    fn new_target(device: &wgpu::Device, size: [u32; 2]) -> Target {
         let extent = wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 };
         let tex = |label, format, samples, usage| {
-            self.device.create_texture(&wgpu::TextureDescriptor {
+            device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: extent,
                 mip_level_count: 1,
@@ -631,34 +628,38 @@ impl Viewport3d {
         );
         let msaa = tex("view msaa", COLOR_FORMAT, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let depth = tex("view depth", DEPTH_FORMAT, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
-        self.target = Some(Target {
+        Target {
             size,
             msaa: msaa.create_view(&Default::default()),
             depth: depth.create_view(&Default::default()),
             resolve_view: resolve.create_view(&Default::default()),
-        });
-        true
+        }
     }
 
     /// Draw everything, returning the picture to show in the window.
     pub fn render(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2], list: &DrawList) -> egui::TextureId {
         let size = [size[0].clamp(1, 8192), size[1].clamp(1, 8192)];
-        let resized = self.ensure_target(size);
+        let resized = self.target.as_ref().map_or(true, |t| t.size != size);
+        if resized {
+            self.target = None;
+        }
+        let target = self.target.get_or_insert_with(|| Self::new_target(&self.device, size));
         self.frame += 1;
-        let target = self.target.as_ref().expect("view target exists after ensure_target");
-        {
+        let texture = {
             let mut renderer = rs.renderer.write();
             match self.texture {
                 None => {
                     let id = renderer.register_native_texture(&self.device, &target.resolve_view, wgpu::FilterMode::Linear);
                     self.texture = Some(id);
+                    id
                 }
                 Some(id) if resized => {
                     renderer.update_egui_texture_from_wgpu_texture(&self.device, &target.resolve_view, wgpu::FilterMode::Linear, id);
+                    id
                 }
-                _ => {}
+                Some(id) => id,
             }
-        }
+        };
         let cam = &list.camera;
         let globals = Globals {
             vp: cam.view_proj().to_cols_array_2d(),
@@ -800,7 +801,7 @@ impl Viewport3d {
             let horizon = self.frame.saturating_sub(1800);
             self.meshes.retain(|_, m| m.last_used >= horizon);
         }
-        self.texture.expect("texture registered above")
+        texture
     }
 }
 

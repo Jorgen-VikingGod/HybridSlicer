@@ -264,9 +264,8 @@ pub fn plane_loops(mesh: &Mesh, tris: &[u32], z: f64) -> (Vec<Vec<DVec2>>, usize
     // Stitch chains that stopped at a hole in the mesh.
     let mut forced = 0;
     while let Some(mut path) = open.pop() {
-        loop {
-            let end = *path.last().unwrap();
-            let start = path[0];
+        let gap = loop {
+            let (Some(&start), Some(&end)) = (path.first(), path.last()) else { break 0.0 };
             let gap_self = end.distance(start);
             let mut best = None;
             let mut bd = gap_self;
@@ -283,11 +282,10 @@ pub fn plane_loops(mesh: &Mesh, tris: &[u32], z: f64) -> (Vec<Vec<DVec2>>, usize
                     path.extend(o);
                     forced += 1;
                 }
-                _ => break,
+                _ => break gap_self,
             }
-        }
+        };
         forced += 1;
-        let gap = path.last().unwrap().distance(path[0]);
         let length: f64 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
         if path.len() >= 3 && (gap < 5.0 || gap < length * 0.35) {
             loops.push(path);

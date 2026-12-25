@@ -255,7 +255,7 @@ pub fn write(path: &Path, job: &ResinJob, res: &ResinResult, thumb: Option<&Thum
     if super::azf::is_known(ext) {
         return super::azf::write(path, job, res, thumb, progress);
     }
-    let &(_, version, pws) = TYPES.iter().find(|t| t.0 == ext).unwrap();
+    let &(_, version, pws) = TYPES.iter().find(|t| t.0 == ext).ok_or_else(|| format!("internal error: no Anycubic file type .{ext}"))?;
     let p = &job.process;
     let m = &job.material;
     let n = res.layers.len() as u32;

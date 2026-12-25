@@ -110,7 +110,7 @@ pub fn read_answer(b: &[u8]) -> Result<Answer, String> {
     if b.len() < 8 || &b[0..4] != ANSWER_MAGIC {
         return Err("the answer doesn't start with \"HSO1\"".into());
     }
-    let word = |at: usize| -> Result<usize, String> { b.get(at..at + 4).map(|w| u32::from_le_bytes(w.try_into().unwrap()) as usize).ok_or_else(|| "the answer ends too early".to_string()) };
+    let word = |at: usize| -> Result<usize, String> { b.get(at..).and_then(|w| w.first_chunk()).map(|w| u32::from_le_bytes(*w) as usize).ok_or_else(|| "the answer ends too early".to_string()) };
     let head_len = word(4)?;
     let head = b.get(8..8 + head_len).ok_or("the answer ends inside its header")?;
     let header: Value = serde_json::from_slice(head).map_err(|e| format!("its header isn't JSON: {e}"))?;

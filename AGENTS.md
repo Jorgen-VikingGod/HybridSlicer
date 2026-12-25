@@ -26,10 +26,15 @@ Data or code taken from a project under MIT or Apache-2.0 is credited in `NOTICE
     cargo test -- --ignored live_          # tests that talk to GitHub (network)
     cargo test bench_layers -- --ignored --nocapture   # resin timing (needs a GPU)
 
-- There is **no CI test workflow**. The workflows in `.github/workflows/` only build installers
-  and publish releases (`cache.yml` fills on `main` the build cache the release jobs read: a tag
-  can't read another tag's cache). Run `cargo test` yourself before you call a change done, and
-  report the result. The release jobs run the tests once, on Linux.
+- There is **no CI test workflow**. The workflows in `.github/workflows/` build installers and
+  publish releases (`cache.yml` fills on `main` the build cache the release jobs read: a tag
+  can't read another tag's cache); only `lint.yml` runs on pull requests, and it runs no tests.
+  Run `cargo test` yourself before you call a change done, and report the result. The release
+  jobs run the tests once, on Linux.
+- Outside the tests, `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!` and `unimplemented!`
+  are not allowed (the list is at the top of `src/main.rs`). Check with
+  `cargo clippy --locked -- -A clippy::all`. Handle the case or return an error. If neither makes
+  sense, put `#[expect(clippy::expect_used, reason = "...")]` on that one place.
 - Headless checks without a window: `--export <file>` slices and saves (`.gcode`, or `.sl1`,
   `.ctb`, `.goo`, `.pwmx` and others with `--resin`), `--bench-resin <model>` prints timings,
   `--screenshot <file.png>` draws the window and exits.
