@@ -1416,20 +1416,24 @@ impl App {
     }
 
     pub fn handle_keys(&mut self, ctx: &egui::Context) {
-        // While a new key is being picked, the keypress belongs to that; in a text field, Delete
-        // deletes text; an open menu, or the menu bar holding the keyboard (Alt or F10), drives the keys.
-        if self.capturing.is_some()
-            || ctx.egui_wants_keyboard_input()
-            || craft_menu::bar::is_open(ctx)
-            || craft_menu::bar::is_focused(ctx)
-        {
+        // The plate keeps the keyboard after its right-click menu closes: that is no field to type
+        // into, so the keys run as when nothing has the keyboard.
+        let field = ctx.memory(|m| m.focused()).filter(|id| Some(*id) != self.plate_view);
+        let typed = ctx.input(|i| i.events.iter().any(types_text));
+        self.typed_in = (field, field.is_some() && (typed || (self.typed_in.0 == field && self.typed_in.1)));
+        // While a new key is being picked, the keypress belongs to that; an open menu, or the menu
+        // bar holding the keyboard (Alt or F10), drives the keys.
+        if self.capturing.is_some() || craft_menu::bar::is_open(ctx) || craft_menu::bar::is_focused(ctx) {
             self.delete_pressed = false;
             return;
         }
+        // In a text field, Delete deletes text and letters are typed. Only undo and redo still
+        // reach the plate, until something is typed: from then on they take back the typing.
+        let kept = |c: Command, b: &crate::keys::Binding| field.is_some() && (self.typed_in.1 || !b.modifiers().command || !matches!(c, Command::Undo | Command::Redo));
         let mut commands = Vec::new();
         ctx.input_mut(|i| {
             for (command, b) in self.keys.in_matching_order() {
-                if i.consume_key(b.modifiers(), b.key) {
+                if !kept(command, &b) && i.consume_key(b.modifiers(), b.key) {
                     commands.push(command);
                 }
             }
@@ -1437,8 +1441,7 @@ impl App {
         // The Delete key seen in the window's own input but not here, with nothing else focused:
         // the runtime kept it from the plate (on Windows it did, #128). It still deletes the
         // selection. A focused field or list keeps its Delete.
-        let plate_has_keys = ctx.memory(|m| m.focused()).is_none_or(|id| Some(id) == self.plate_view);
-        if std::mem::take(&mut self.delete_pressed) && plate_has_keys && !commands.contains(&Command::Delete) {
+        if std::mem::take(&mut self.delete_pressed) && field.is_none() && !commands.contains(&Command::Delete) {
             commands.push(Command::Delete);
         }
         for c in commands {
@@ -1632,6 +1635,75 @@ pub(super) fn delete_pressed(keys: &crate::keys::Keymap, events: &[egui::Event])
         }
         _ => false,
     })
+}
+
+/// Whether `event` changes the text of the field that holds the keyboard.
+fn types_text(event: &egui::Event) -> bool {
+    use egui::{Event, Key};
+    matches!(event, Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_) | Event::Key { key: Key::Backspace | Key::Delete, pressed: true, .. })
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::super::StartOptions;
+    use super::*;
+    use egui::{Event, Id, Key, Modifiers};
+
+    /// One frame's key handling, with `focus` holding the keyboard as it does while drawn.
+    fn frame(app: &mut App, ctx: &egui::Context, focus: Option<Id>, events: Vec<Event>) {
+        let input = egui::RawInput { events, ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            ui.memory_mut(|m| match focus {
+                Some(id) => m.request_focus(id),
+                None => m.stop_text_input(),
+            });
+            app.handle_keys(ui.ctx());
+        })
+        .textures_delta
+        .clear();
+    }
+
+    fn press(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    fn app() -> (App, egui::Context) {
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, StartOptions { empty: true, no_session: true, ..Default::default() });
+        app.plate_view = Some(Id::new("plate"));
+        app.push_undo();
+        (app, ctx)
+    }
+
+    #[test]
+    fn keys_still_run_when_the_plate_holds_the_keyboard() {
+        // Closing the plate's right-click menu leaves the keyboard with the plate.
+        let (mut app, ctx) = app();
+        let plate = app.plate_view;
+        frame(&mut app, &ctx, plate, vec![press(Key::Z, Modifiers::COMMAND)]);
+        assert!(app.undo.is_empty(), "Ctrl+Z takes back the last step");
+        app.tool = Tool::Move;
+        frame(&mut app, &ctx, plate, vec![press(Key::R, Modifiers::NONE)]);
+        assert!(app.tool == Tool::Rotate, "a plain key picks its tool");
+    }
+
+    #[test]
+    fn undo_reaches_the_plate_from_a_field_until_something_is_typed() {
+        let (mut app, ctx) = app();
+        let (field, other) = (Some(Id::new("field")), Some(Id::new("other field")));
+        app.tool = Tool::Move;
+        frame(&mut app, &ctx, field, vec![press(Key::R, Modifiers::NONE)]);
+        assert!(app.tool == Tool::Move, "letters belong to the field");
+        frame(&mut app, &ctx, field, vec![press(Key::Z, Modifiers::COMMAND)]);
+        assert!(app.undo.is_empty(), "nothing typed yet, so Ctrl+Z is the plate's");
+
+        app.push_undo();
+        frame(&mut app, &ctx, field, vec![Event::Text("5".into())]);
+        frame(&mut app, &ctx, field, vec![press(Key::Z, Modifiers::COMMAND)]);
+        assert_eq!(app.undo.len(), 1, "after typing, Ctrl+Z is the field's");
+        frame(&mut app, &ctx, other, vec![press(Key::Z, Modifiers::COMMAND)]);
+        assert!(app.undo.is_empty(), "typing in one field doesn't count for the next");
+    }
 }
 
 #[cfg(test)]

@@ -448,6 +448,9 @@ pub struct App {
     /// craft-ui runtime routed the keys. `handle_keys` deletes on it when the key didn't reach
     /// it the usual way, which happened on Windows (#128).
     delete_pressed: bool,
+    /// The field or button that held the keyboard in the last frame, and whether something was
+    /// typed into it since: only then is Ctrl+Z its own.
+    typed_in: (Option<egui::Id>, bool),
     /// The plate view's id in the last frame, the window's document canvas.
     plate_view: Option<egui::Id>,
     /// The control server, when `HYBRIDSLICER_CONTROL_PORT` asks for one (craft-automation).
@@ -672,6 +675,7 @@ impl App {
             craft: craft::Runtime::default(),
             menu_fired: Vec::new(),
             delete_pressed: false,
+            typed_in: (None, false),
             plate_view: None,
             control: if opts.no_session { None } else { control::Control::start(egui_ctx) },
             screenshot_sent: false,

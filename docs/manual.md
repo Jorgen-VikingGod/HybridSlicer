@@ -104,7 +104,7 @@ HybridSlicer slices models for **filament (FDM)** printers and **resin (MSLA)** 
 - **Join**, **Subtract** and **Intersect** show in the *Model* card when two or more models are selected. *Join* makes them one solid without the parts inside each other, *Subtract* takes the others out of the model selected first, and *Intersect* keeps only where they overlap. The result takes the print settings of the first model. Hollowed models are combined before hollowing.
 - **Text and drawings** (in the *Model* card) puts raised or cut text on the selected model: type the text, choose the *Height* of the capital letters, the *Depth*, the *Side* of the model (top, front, back, left or right) and whether to *Cut into the model*, then **Add text**. The text goes in the middle of that side and follows the surface under it, so it sits on curved faces too. **Add SVG…** does the same with the filled shapes of an SVG drawing (outlines alone are left out); *Height* is then the height of the whole drawing. *Font* takes a font family installed on the computer; left empty, a common bold sans is used. With no model selected, the text or drawing becomes a model of its own, lying in the middle of the plate.
 - **Several copies:** *Duplicate* (Ctrl+D) or *Make several copies* with the space between them. **Several plates** (the *Plates* card) hold different arrangements in one project.
-- **Undo / Redo** (Ctrl+Z, Ctrl+Shift+Z).
+- **Undo / Redo** (Ctrl+Z, Ctrl+Shift+Z). While you type in a field, they take back the typing instead; Enter or Escape leaves the field.
 
 **Examples**
 - A statue with a flat back: use *Lay a face flat* on the back, so it needs no support there.
