@@ -73,43 +73,38 @@ impl App {
         }
     }
 
-    fn picked(&mut self, ctx: &egui::Context, then: Pick, mut paths: Vec<PathBuf>) {
+    fn picked(&mut self, ctx: &egui::Context, then: Pick, paths: Vec<PathBuf>) {
+        let Some(path) = paths.first().cloned() else { return };
         match then {
             Pick::AddModels => self.import_files(paths),
             Pick::ImportProfiles => self.import_profiles_from(ctx, &paths),
-            Pick::LibraryFolder => self.library_folder_from(ctx, &paths[0]),
+            Pick::LibraryFolder => self.library_folder_from(ctx, &path),
             Pick::InstallPlugin => self.install_plugins_from(ctx, &paths),
-            one => {
-                let path = paths.swap_remove(0);
-                match one {
-                    Pick::SaveGcode => {
-                        // A name ending in a plugin's format saves in that format.
-                        match crate::plugins::hooks::export::for_path(&self.plugins.plugins, &path, false) {
-                            Some(p) => {
-                                let id = p.id().to_owned();
-                                self.export_plugin_to(ctx, &id, path)
-                            }
-                            None => {
-                                let ext = if self.fdm_printer.binary_gcode { "bgcode" } else { "gcode" };
-                                self.export_gcode_to(ctx, with_extension(path, ext))
-                            }
-                        }
+            Pick::SaveGcode => {
+                // A name ending in a plugin's format saves in that format.
+                match crate::plugins::hooks::export::for_path(&self.plugins.plugins, &path, false) {
+                    Some(p) => {
+                        let id = p.id().to_owned();
+                        self.export_plugin_to(ctx, &id, path)
                     }
-                    Pick::SavePluginFile(id) => {
-                        let ext = self.plugins.get(&id).and_then(|p| p.manifest.extensions.first().cloned()).unwrap_or_default();
-                        self.export_plugin_to(ctx, &id, with_extension(path, &ext))
+                    None => {
+                        let ext = if self.fdm_printer.binary_gcode { "bgcode" } else { "gcode" };
+                        self.export_gcode_to(ctx, with_extension(path, ext))
                     }
-                    Pick::SaveResin(format) => {
-                        let ext = format.extension_for(&self.resin_printer);
-                        self.export_resin_to(ctx, format, with_extension(path, ext))
-                    }
-                    Pick::SaveStl { only_selection } => self.export_stl_to(ctx, only_selection, with_extension(path, "stl")),
-                    Pick::SaveProject => self.save_project_to(ctx, with_extension(path, crate::project::EXTENSION)),
-                    Pick::OpenProject => self.load_project_from(ctx, path),
-                    Pick::AddSvg => self.add_svg_from(path),
-                    Pick::AddModels | Pick::ImportProfiles | Pick::LibraryFolder | Pick::InstallPlugin => unreachable!("handled above"),
                 }
             }
+            Pick::SavePluginFile(id) => {
+                let ext = self.plugins.get(&id).and_then(|p| p.manifest.extensions.first().cloned()).unwrap_or_default();
+                self.export_plugin_to(ctx, &id, with_extension(path, &ext))
+            }
+            Pick::SaveResin(format) => {
+                let ext = format.extension_for(&self.resin_printer);
+                self.export_resin_to(ctx, format, with_extension(path, ext))
+            }
+            Pick::SaveStl { only_selection } => self.export_stl_to(ctx, only_selection, with_extension(path, "stl")),
+            Pick::SaveProject => self.save_project_to(ctx, with_extension(path, crate::project::EXTENSION)),
+            Pick::OpenProject => self.load_project_from(ctx, path),
+            Pick::AddSvg => self.add_svg_from(path),
         }
     }
 }

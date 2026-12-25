@@ -681,14 +681,13 @@ impl App {
         changed
     }
 
-    pub fn supports_section(&mut self, ui: &mut egui::Ui) {
+    /// Strength, *Add automatically* and *Remove all* for the selected model:
+    /// in the Supports card and again in the support tool's panel. `dim` is
+    /// the colour of the row's name, which differs on the dark 3D view.
+    pub fn support_basics(&mut self, ui: &mut egui::Ui, o: &PlateObject, dim: Color32) {
         let ctx = ui.ctx().clone();
-        let Some(o) = self.selected().cloned() else {
-            return self.select_hint(ui, "add supports");
-        };
-        let cache = self.supports.get(&o.id).cloned();
         ui.horizontal(|ui| {
-            ui.label(RichText::new(crate::i18n::tr("Strength")).small().color(ui_dim()));
+            ui.label(RichText::new(crate::i18n::tr("Strength")).small().color(dim));
             let now = crate::profiles::SupportPreset::matching(&self.resin_process);
             for k in crate::profiles::SupportPreset::ALL {
                 if ui.selectable_label(now == Some(k), k.label()).on_hover_text(k.hint()).clicked() {
@@ -711,7 +710,7 @@ impl App {
             }
         }
         if kept > 0 {
-            ui.label(RichText::new(crate::i18n::tr("{count} supports keep their own sizes. The strength only applies to the others and to supports added next.").replace("{count}", &kept.to_string())).small().color(ui_dim()));
+            ui.label(RichText::new(crate::i18n::tr("{count} supports keep their own sizes. The strength only applies to the others and to supports added next.").replace("{count}", &kept.to_string())).small().color(dim));
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button(crate::i18n::tr("Add automatically")).on_hover_text(crate::i18n::tr("Lift the model and place supports wherever it needs holding. Supports placed by hand or with their own sizes stay.")).clicked() {
@@ -721,11 +720,21 @@ impl App {
             }
             if ui.add_enabled(!o.support_points.is_empty(), egui::Button::new(crate::i18n::tr("Remove all"))).clicked() {
                 self.push_undo();
-                if let Some(s) = self.selected_mut() {
+                if let Some(s) = self.plate_mut().objects.iter_mut().find(|s| s.id == o.id) {
                     s.support_points.clear();
                 }
             }
         });
+    }
+
+    pub fn supports_section(&mut self, ui: &mut egui::Ui) {
+        let Some(o) = self.selected().cloned() else {
+            return self.select_hint(ui, "add supports");
+        };
+        let cache = self.supports.get(&o.id).cloned();
+        self.support_basics(ui, &o, ui_dim());
+        let following = o.support_points.iter().filter(|s| s.size.is_none()).count();
+        let kept = o.support_points.len() - following;
         ui.horizontal_wrapped(|ui| {
             let keep = ui
                 .add_enabled(following > 0, egui::Button::new(crate::i18n::tr("Keep these sizes")))
@@ -763,7 +772,7 @@ impl App {
                     ui.label(RichText::new(format!("{} surface spots left out: no clean path to them, and supports around them hold the area", c.skipped)).small().color(ui_dim()));
                 }
                 if c.unreachable > 0 {
-                    ui.label(RichText::new(format!("{} spots have no clear path for a support", c.unreachable)).small().color(ui_red()));
+                    ui.label(RichText::new(format!("{} spots have no clear path for a support: the red patches on the model", c.unreachable)).small().color(ui_red()));
                 }
             }
         }
@@ -1055,7 +1064,7 @@ impl App {
                         .on_hover_text(crate::i18n::tr("Places a support where each part on this layer starts. Slice again to check."))
                         .clicked()
                 {
-                    let added = self.support_islands(&here);
+                    let added = self.support_floating_parts(&here);
                     if added < here.len() {
                         self.toast(ui.ctx(), ToastKind::Info, crate::i18n::tr("Some of them are not on a model's underside: place those by hand."));
                     }
@@ -1124,12 +1133,12 @@ impl App {
             let here = self.resin_layer;
             let prev = by_layer.iter().rev().find(|&&k| res.island_entries[k].layer < here);
             let next = by_layer.iter().find(|&&k| res.island_entries[k].layer > here);
-            if ui.add_enabled(prev.is_some(), egui::Button::new(crate::i18n::tr("◀ Previous"))).clicked() {
+            if ui.add_enabled(prev.is_some(), egui::Button::new(crate::i18n::tr("← Previous"))).clicked() {
                 if let Some(&k) = prev {
                     self.show_island(&res.island_entries[k]);
                 }
             }
-            if ui.add_enabled(next.is_some(), egui::Button::new(crate::i18n::tr("Next ▶"))).clicked() {
+            if ui.add_enabled(next.is_some(), egui::Button::new(crate::i18n::tr("Next →"))).clicked() {
                 if let Some(&k) = next {
                     self.show_island(&res.island_entries[k]);
                 }
@@ -1141,7 +1150,7 @@ impl App {
                 IslandSeverity::Minor => ui_yellow(),
                 IslandSeverity::Speck => ui_dim(),
             };
-            let text = format!("Layer {} · {:.1} mm · {:.2} mm² · x {:.0}, y {:.0}", e.layer + 1, e.z, e.area_mm2, e.x, e.y);
+            let text = format!("Layer {} · {:.1} mm · {:.2} mm² · x {:.0}, y {:.0}", e.layer + 1, e.z, e.size_mm2, e.x, e.y);
             if ui.add(egui::Button::new(RichText::new(text).small().color(color)).frame(false)).on_hover_text(crate::i18n::tr("Show this layer")).clicked() {
                 self.show_island(e);
             }
@@ -1153,7 +1162,7 @@ impl App {
 
     /// Puts a support where each floating part starts: on the face looking
     /// down nearest the spot, on whichever model has it. Returns how many.
-    fn support_islands(&mut self, entries: &[crate::resin::IslandEntry]) -> usize {
+    fn support_floating_parts(&mut self, entries: &[crate::resin::IslandEntry]) -> usize {
         let layer = self.resin_process.layer_height;
         let mut added = 0;
         let mut first = true;

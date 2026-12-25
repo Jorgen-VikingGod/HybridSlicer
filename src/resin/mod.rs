@@ -10,13 +10,14 @@ pub mod gpu;
 pub mod hollow;
 pub mod lumen;
 pub mod raster;
+pub mod skin;
 pub mod supports;
 
 use crate::geom;
 use crate::mesh::Mesh;
 use crate::profiles::{LayerEngine, ResinMaterial, ResinPrinter, ResinProcess};
 use crate::slicing::{plane_loops, plane_segments, PlaneBuckets, Progress};
-use raster::{find_islands, raster_cpu, IslandInfo, LayerImage, RasterSpec};
+use raster::{drop_flickers, find_islands, raster_cpu, IslandInfo, LayerImage, RasterSpec, SPECK_PIXELS};
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -32,7 +33,8 @@ pub struct ResinJob {
     pub name: String,
 }
 
-/// How worried to be about a floating part, by the area that is cut off.
+/// How worried to be about a floating part, by how large it gets in its first millimetre, before
+/// it joins the rest. The first layer alone says little: that of a round or pointed part is tiny.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IslandSeverity {
     /// Barely there: often just the tip of a support. Resin may hold it.
@@ -72,7 +74,10 @@ pub struct IslandEntry {
     /// Where on the plate (mm), at its centre.
     pub x: f32,
     pub y: f32,
+    /// Its area in the layer it starts on.
     pub area_mm2: f32,
+    /// How large it gets in its first millimetre, before it joins the rest.
+    pub size_mm2: f32,
     pub severity: IslandSeverity,
 }
 
@@ -163,9 +168,6 @@ pub struct ResinResult {
     pub island_entries: Vec<IslandEntry>,
     pub engine_note: String,
 }
-
-/// Parts smaller than this get a second look before being called floating.
-const SPECK_PIXELS: u64 = 16;
 
 fn spec_of(job: &ResinJob) -> RasterSpec {
     RasterSpec {
@@ -397,8 +399,7 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
         let nb = PlaneBuckets::new(&job.negative, &zs_sub);
         (zs_sub, b, nb)
     });
-    let sub_segments = |i: usize, j: usize| -> (Vec<[f32; 4]>, Vec<[f32; 4]>) {
-        let (zs_sub, b, nb) = sub.as_ref().expect("only used for Z smoothing");
+    let sub_segments = |(zs_sub, b, nb): &(Vec<f64>, PlaneBuckets, PlaneBuckets), i: usize, j: usize| -> (Vec<[f32; 4]>, Vec<[f32; 4]>) {
         let s = i * k + j;
         let pos = if foot > 0.0 && i < bottom {
             compensated_segments(&job.solid, &b.by_plane[s], zs_sub[s], foot)
@@ -439,9 +440,9 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
                 return Err("Cancelled".into());
             }
             let end = (start + batch).min(n);
-            if k > 1 {
+            if let Some(sub) = &sub {
                 // Z smoothing: the card draws each layer at its k heights and blends them.
-                let prepared: Vec<Vec<(Vec<[f32; 4]>, Vec<[f32; 4]>)>> = (start..end).into_par_iter().map(|i| (0..k).map(|j| sub_segments(i, j)).collect()).collect();
+                let prepared: Vec<Vec<(Vec<[f32; 4]>, Vec<[f32; 4]>)>> = (start..end).into_par_iter().map(|i| (0..k).map(|j| sub_segments(sub, i, j)).collect()).collect();
                 for subs in &prepared {
                     layers.push(g.render_blend(&mut state, subs, &spec, &table)?);
                 }
@@ -465,10 +466,10 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
                     cancel_seen.store(true, std::sync::atomic::Ordering::Relaxed);
                     return LayerImage::default();
                 }
-                let img = if sub.is_some() {
+                let img = if let Some(sub) = &sub {
                     let pics: Vec<LayerImage> = (0..k)
                         .map(|j| {
-                            let (pos, neg) = sub_segments(i, j);
+                            let (pos, neg) = sub_segments(sub, i, j);
                             raster::raster_cpu_with(scratch, &pos, &neg, &spec)
                         })
                         .collect();
@@ -499,7 +500,7 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
     // layer is turned into spans once instead of two or three times.
     const CHUNK: usize = 16;
     let spans_of = |j: usize| layers[j].spans(spec.width, spec.height);
-    let islands: Vec<Vec<IslandInfo>> = (0..n.div_ceil(CHUNK))
+    let mut islands: Vec<Vec<IslandInfo>> = (0..n.div_ceil(CHUNK))
         .into_par_iter()
         .flat_map_iter(|c| {
             let (lo, hi) = (c * CHUNK, ((c + 1) * CHUNK).min(n));
@@ -525,19 +526,7 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
                 let mut found = find_islands(&cur, Some(&lower));
                 if i + 1 < n && found.iter().any(|f| f.area_px < SPECK_PIXELS) {
                     let next = spans_of(i + 1);
-                    found.retain(|f| {
-                        if f.area_px >= SPECK_PIXELS {
-                            return true;
-                        }
-                        // Everything lit on this layer except the speck itself.
-                        let mut rest = cur.clone();
-                        for row in f.bbox[1]..f.bbox[3] {
-                            rest[row as usize].retain(|s| !(s.0 < f.bbox[2] && f.bbox[0] < s.1));
-                        }
-                        find_islands(&next, Some(&rest)).iter().any(|c| {
-                            c.bbox[0] < f.bbox[2] && f.bbox[0] < c.bbox[2] && c.bbox[1] < f.bbox[3] && f.bbox[1] < c.bbox[3]
-                        })
-                    });
+                    drop_flickers(&mut found, &cur, &next);
                     ahead = Some(next);
                 }
                 out.push(found);
@@ -547,6 +536,19 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
         })
         .collect();
     lap("islands checked");
+    // How large each part gets, the same way the support tool tells it before slicing.
+    islands.par_chunks_mut(CHUNK).enumerate().for_each(|(c, chunk)| {
+        // Layers this chunk looked at already; those further down than needed are dropped.
+        let seen: std::cell::RefCell<std::collections::BTreeMap<usize, std::rc::Rc<Vec<Vec<(u32, u32)>>>>> = Default::default();
+        for (k, found) in chunk.iter_mut().enumerate() {
+            let i = c * CHUNK + k;
+            for f in found.iter_mut() {
+                seen.borrow_mut().retain(|l, _| l + 1 >= i);
+                f.grown_px = supports::grown_px(i, f, h as f32, n, |l| seen.borrow_mut().entry(l).or_insert_with(|| spans_of(l).into()).clone());
+            }
+        }
+    });
+    lap("islands measured");
     let mut stats = Vec::with_capacity(n);
     let mut total_time = 0.0f32;
     let mut volume = 0.0f64;
@@ -555,7 +557,7 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
     let mut entries: Vec<IslandEntry> = Vec::new();
     for (i, isl) in islands.into_iter().enumerate() {
         for f in &isl {
-            let area_mm2 = f.area_px as f32 * pixel_area as f32;
+            let (area_mm2, size_mm2) = (f.area_px as f32 * pixel_area as f32, f.grown_px as f32 * pixel_area as f32);
             let (x, y) = spec.from_px((f.bbox[0] + f.bbox[2]) as f32 * 0.5, (f.bbox[1] + f.bbox[3]) as f32 * 0.5);
             entries.push(IslandEntry {
                 layer: i,
@@ -563,7 +565,8 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
                 x,
                 y,
                 area_mm2,
-                severity: IslandSeverity::of(area_mm2),
+                size_mm2,
+                severity: IslandSeverity::of(size_mm2),
             });
         }
         let area = (layers[i].lit * pixel_area) as f32;
@@ -581,7 +584,7 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
             ..Default::default()
         });
     }
-    entries.sort_by(|a, b| b.area_mm2.total_cmp(&a.area_mm2).then(a.layer.cmp(&b.layer)));
+    entries.sort_by(|a, b| b.size_mm2.total_cmp(&a.size_mm2).then(a.layer.cmp(&b.layer)));
     if unsupported > 0 {
         let count = |k: IslandSeverity| entries.iter().filter(|e| e.severity == k).count();
         let (big, small, specks) = (count(IslandSeverity::Critical), count(IslandSeverity::Minor), count(IslandSeverity::Speck));
@@ -600,7 +603,7 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
         warnings.push(format!(
             "{what} in mid-air ({}) and would fall into the vat. The biggest is {:.1} mm² at layer {} ({:.1} mm up). Marked on the layer view; add supports there.",
             kinds.join(", "),
-            worst.area_mm2,
+            worst.size_mm2,
             worst.layer + 1,
             worst.z,
         ));
@@ -1144,6 +1147,28 @@ mod tests {
         assert!((e.x - 62.5).abs() < 0.5 && (e.y - 32.5).abs() < 0.5, "{} {}", e.x, e.y);
         assert!((e.z - 4.1).abs() < 0.11, "{}", e.z);
         assert!(r.warnings.iter().any(|w| w.contains("1 large") && w.contains("layer 41")), "{:?}", r.warnings);
+    }
+
+    #[test]
+    fn the_list_and_the_support_tool_tell_the_same_size() {
+        // A block, a ball in mid-air, and a small ball that joins the block's arm before a millimetre is up.
+        let mut m = make_box(Vec3::splat(20.0)).transformed(&Mat4::from_translation(Vec3::new(30.0, 30.0, 0.0)));
+        m.append(&crate::mesh::make_sphere(Vec3::new(65.0, 40.0, 12.0), 4.0, 64, 64));
+        m.append(&crate::mesh::make_sphere(Vec3::new(52.0, 40.0, 10.5), 0.9, 48, 48));
+        m.append(&make_box(Vec3::new(5.0, 4.0, 3.0)).transformed(&Mat4::from_translation(Vec3::new(49.0, 38.0, 10.0))));
+        let j = job(m.clone(), Mesh::default());
+        let r = slice(&j, None, &Progress::default()).unwrap();
+        let grid = supports::spot_grid(&m, &j.printer, &j.process);
+        let mut tool: Vec<f32> = supports::island_spots(&m, grid, j.process.layer_height).iter().map(|s| s.size_mm2).collect();
+        tool.sort_by(|a, b| b.total_cmp(a));
+        assert_eq!((r.island_entries.len(), tool.len()), (2, 2), "{:?} {tool:?}", r.island_entries);
+        for (e, t) in r.island_entries.iter().zip(&tool) {
+            assert!((e.size_mm2 - t).abs() < 0.002 * t, "{e:?}, the tool says {t}");
+            assert_eq!(e.severity, IslandSeverity::of(*t));
+        }
+        // The large ball's first layer is far smaller than what hangs there a millimetre up.
+        let ball = &r.island_entries[0];
+        assert!(ball.area_mm2 < 0.25 * ball.size_mm2 && (ball.size_mm2 - std::f32::consts::PI * 7.0).abs() < 1.5, "{ball:?}");
     }
 
     #[test]

@@ -9,7 +9,6 @@ use super::export::{ctb_preview, encode_rle7, Buf, Thumbnail};
 use super::{ResinJob, ResinResult};
 use crate::profiles::{CtbKind, LayerMove};
 use crate::slicing::Progress;
-use aes::cipher::block_padding::NoPadding;
 use aes::cipher::{BlockEncryptMut, KeyIvInit};
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
@@ -58,9 +57,11 @@ fn key_iv() -> ([u8; 32], [u8; 16]) {
 /// Encrypt whole 16-byte blocks in place.
 fn encrypt(bytes: &mut [u8]) {
     let (key, iv) = key_iv();
-    let len = bytes.len();
-    debug_assert_eq!(len % 16, 0);
-    cbc::Encryptor::<aes::Aes256>::new(&key.into(), &iv.into()).encrypt_padded_mut::<NoPadding>(bytes, len).expect("whole blocks");
+    debug_assert_eq!(bytes.len() % 16, 0);
+    let mut cipher = cbc::Encryptor::<aes::Aes256>::new(&key.into(), &iv.into());
+    for block in bytes.chunks_exact_mut(16) {
+        cipher.encrypt_block_mut(block.into());
+    }
 }
 
 /// Scramble (or unscramble: it is its own inverse) one layer's packed bytes.
@@ -551,6 +552,7 @@ fn settings(print: &Print, f: &mut Buf, pointers: u32, big: u32, small: u32, mac
 mod tests {
     use super::*;
     use crate::resin::export::decode_rle7;
+    use aes::cipher::block_padding::NoPadding;
     use aes::cipher::BlockDecryptMut;
 
     fn u32_at(b: &[u8], o: usize) -> u32 {

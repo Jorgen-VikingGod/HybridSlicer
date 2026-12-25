@@ -98,7 +98,7 @@ pub fn follow(recipe: &[u8], layers: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     if recipe.len() < 8 || &recipe[0..4] != RECIPE_MAGIC {
         return Err("it doesn't start with \"HSR1\"".into());
     }
-    let word = |at: usize| recipe.get(at..at + 4).map(|w| u32::from_le_bytes(w.try_into().unwrap()) as usize).ok_or("it ends early");
+    let word = |at: usize| recipe.get(at..).and_then(|w| w.first_chunk()).map(|w| u32::from_le_bytes(*w) as usize).ok_or("it ends early");
     let parts = word(4)?;
     let mut out = Vec::new();
     let mut at = 8;

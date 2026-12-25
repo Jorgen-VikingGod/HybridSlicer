@@ -593,10 +593,9 @@ impl GpuRaster {
             writer.push_run(table[0], spec.width as u64 * spec.height as u64);
             return Ok(writer.finish());
         }
-        if st.blend.is_none() {
-            st.blend = Some(self.blend_state(st));
-        }
-        if let Some(b) = st.blend.as_mut().filter(|b| b.table_of != Some(*table)) {
+        // Taken out while drawing, so the rest of the state stays free to borrow.
+        let mut b = st.blend.take().unwrap_or_else(|| self.blend_state(st));
+        if b.table_of != Some(*table) {
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo { texture: &b.table, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
                 table,
@@ -628,8 +627,6 @@ impl GpuRaster {
                 hi[k] = hi[k].max(b[k]);
             }
         }
-        // Taken out while drawing, so the rest of the state stays free to borrow.
-        let b = st.blend.take().expect("made above");
         let k = subs.len() as f32;
         self.queue.write_buffer(&b.share, 0, bytemuck::cast_slice(&[1.0 / k, 0.0, 0.0, 0.0]));
         for t in 0..st.tiles.len() {
@@ -639,7 +636,8 @@ impl GpuRaster {
             self.queue.write_buffer(&st.uniform, 0, bytemuck::cast_slice(&[scale[0], scale[1], offset[0], offset[1]]));
             let mut enc = self.device.create_command_encoder(&Default::default());
             let clip = Self::clip_in(st, (tx, ty), lo, hi);
-            for (j, (pos, neg)) in ranges.iter().enumerate().filter(|_| clip.is_some()) {
+            for (j, (pos, neg)) in ranges.iter().enumerate() {
+                let Some([x, y, w, h]) = clip else { break };
                 if pos.is_empty() {
                     // Nothing at this height: the black it adds changes nothing, except on
                     // the first, which clears the blend.
@@ -662,7 +660,6 @@ impl GpuRaster {
                     continue;
                 }
                 self.draw_layer(st, &mut enc, pos.clone(), neg.clone(), clip);
-                let [x, y, w, h] = clip.expect("only drawn with a clip");
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("blend add"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {

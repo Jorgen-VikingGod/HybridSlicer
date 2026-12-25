@@ -712,7 +712,10 @@ impl App {
                 continue;
             }
             let world = o.world_mesh();
-            let s = supports::build_structure(&o.world_points(), &world, &self.resin_process);
+            let points = o.world_points();
+            let s = supports::build_structure(&points, &world, &self.resin_process);
+            let failed_at = s.unreachable_at;
+            let unreachable_at = still_unheld(&failed_at, &points.iter().map(|t| t.pos).collect::<Vec<_>>());
             self.supports.insert(
                 o.id,
                 SupportCache {
@@ -724,33 +727,174 @@ impl App {
                     pillars: s.pillars,
                     branches: s.branches,
                     landed: s.landed_on_model,
-                    unreachable: s.unreachable,
+                    unreachable: unreachable_at.len(),
+                    unreachable_at,
+                    failed_at,
                     skipped: s.skipped,
                 },
             );
         }
     }
 
-    /// Find where each object's parts start in mid-air, for "Highlight
-    /// overhangs". The steps are coarser than for automatic supports, which
-    /// keeps this quick enough to run whenever an object stops moving.
-    pub fn refresh_islands(&mut self) {
-        if self.drag.is_some() {
-            return;
+    /// Find where each object's parts start in mid-air, for the support
+    /// tool. The steps up follow the print's layer height, the steps across
+    /// the printer's pixels. The work runs beside the
+    /// window; this picks up what is done and starts what is missing.
+    /// Returns whether some are still being looked for.
+    pub fn refresh_islands(&mut self) -> bool {
+        let mut done = Vec::new();
+        for (id, job) in &self.island_jobs {
+            match job.rx.try_recv() {
+                Ok(spots) => done.push((*id, Some(IslandCache { key: job.key.clone(), mesh_ids: spots.iter().map(|_| next_id()).collect(), spots }))),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => done.push((*id, None)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
         }
+        for (id, cache) in done {
+            self.island_jobs.remove(&id);
+            if let Some(c) = cache {
+                self.islands.insert(id, c);
+            }
+        }
+        if self.drag.is_some() {
+            return !self.island_jobs.is_empty();
+        }
+        let step = self.resin_process.layer_height.max(0.01);
+        let (printer, process) = (self.resin_printer.clone(), self.resin_process.clone());
+        let pixels = (printer.res_x, printer.res_y, printer.size_x, printer.size_y, process.aa_samples(&printer));
         let objects: Vec<PlateObject> = self.plate().objects.clone();
         self.islands.retain(|id, _| objects.iter().any(|o| o.id == *id));
+        self.island_jobs.retain(|id, _| objects.iter().any(|o| o.id == *id));
         for o in objects {
-            let key = format!("{}:{:?}:{:?}:{:?}:{}", o.mesh_id, o.rot, o.scale, o.pivot, o.pos.z);
-            if self.islands.get(&o.id).map(|c| c.key == key).unwrap_or(false) {
+            let shape = format!("{}:{:?}:{:?}:{:?}:{}:{step}:{pixels:?}", o.mesh_id, o.rot, o.scale, o.pivot, o.pos.z);
+            // The pixels stay put when the model moves across the plate, so its islands may change a little.
+            let key = format!("{shape}@{}:{}", o.pos.x, o.pos.y);
+            if self.islands.get(&o.id).is_some_and(|c| c.key == key) || self.island_jobs.get(&o.id).is_some_and(|j| j.key == key) {
                 continue;
             }
-            let shift = Vec3::new(o.pos.x, o.pos.y, 0.0);
-            let world = o.world_mesh();
-            let cell = supports::island_cell(&world).max(0.25);
-            let starts = supports::island_starts(&world, cell).into_iter().map(|(p, _)| p - shift).collect();
-            self.islands.insert(o.id, IslandCache { key, starts });
+            // Islands of the old shape would sit in the wrong places. After a move they still fit, so
+            // they stay until the new ones are there.
+            if self.islands.get(&o.id).is_some_and(|c| c.key.split('@').next() != Some(shape.as_str())) {
+                self.islands.remove(&o.id);
+            }
+            let (tx, rx) = channel();
+            let id = o.id;
+            let (printer, process) = (printer.clone(), process.clone());
+            std::thread::spawn(move || {
+                let shift = Vec3::new(o.pos.x, o.pos.y, 0.0);
+                let world = o.world_mesh();
+                let grid = supports::spot_grid(&world, &printer, &process);
+                let spots = supports::island_spots(&world, grid, step).into_iter().map(|s| s.moved(-shift)).collect();
+                let _ = tx.send(spots);
+            });
+            self.island_jobs.insert(id, IslandJob { key, rx });
         }
+        !self.island_jobs.is_empty()
+    }
+
+    /// The islands that still need a support, lowest first, in plate
+    /// position: not held by a support tip, not ignored, and no specks unless
+    /// *Show specks* is on.
+    pub fn open_islands(&self) -> Vec<IslandRow> {
+        let mut rows = Vec::new();
+        for o in self.plate().objects.iter().filter(|o| o.visible) {
+            let Some(c) = self.islands.get(&o.id) else { continue };
+            let shift = Vec3::new(o.pos.x, o.pos.y, 0.0);
+            // A touch point whose support couldn't be built holds nothing.
+            let failed: &[Vec3] = self.supports.get(&o.id).map(|s| s.failed_at.as_slice()).unwrap_or(&[]);
+            let tips: Vec<Vec3> = o.world_points().iter().map(|t| t.pos).filter(|p| !failed.iter().any(|m| m.distance(*p) < 1e-3)).collect();
+            // Known again by where it sits on the model: the first support lifts the model off the plate.
+            let up = Vec3::Z * o.pos.z;
+            for (s, &mesh) in c.spots.iter().zip(&c.mesh_ids) {
+                if !self.show_specks && s.severity() == resin::IslandSeverity::Speck {
+                    continue;
+                }
+                if self.island_ignored.iter().any(|(id, low)| *id == o.id && low.distance(s.low - up) < 0.01) {
+                    continue;
+                }
+                let spot = s.placed(shift);
+                if tips.iter().any(|t| spot.held_by(*t)) {
+                    continue;
+                }
+                rows.push(IslandRow { id: o.id, rel: s.low - up, spot, mesh, shift });
+            }
+        }
+        rows.sort_by(|a, b| a.spot.low.z.total_cmp(&b.spot.low.z).then(a.spot.low.x.total_cmp(&b.spot.low.x)));
+        rows
+    }
+
+    /// Where the navigator stands in `rows`. When the island it showed is held
+    /// or ignored now, the one that took its place in the list.
+    pub fn island_index(&mut self, rows: &[IslandRow]) -> Option<usize> {
+        let (id, rel) = self.island_pick?;
+        if let Some(k) = rows.iter().position(|r| r.id == id && r.rel.distance(rel) < 0.01) {
+            self.island_pos = k;
+            return Some(k);
+        }
+        let k = self.island_pos.min(rows.len().checked_sub(1)?);
+        self.island_pick = Some((rows[k].id, rows[k].rel));
+        Some(k)
+    }
+
+    /// Show one island in the navigator and turn the camera to it, looking a
+    /// little up at its underside, where the support goes. From above, the
+    /// part itself would hide its first layers. Turns to a side where the
+    /// model isn't in the way.
+    pub fn go_to_island(&mut self, rows: &[IslandRow], k: usize) {
+        let Some(r) = rows.get(k) else { return };
+        self.island_pick = Some((r.id, r.rel));
+        self.island_pos = k;
+        self.camera.target = r.spot.mid;
+        (self.camera.yaw, self.camera.pitch) = r.spot.best_view(self.camera.yaw);
+        self.camera.dist = self.camera.dist.min(35.0);
+    }
+
+    /// Hold islands as automatic supports would: a tip at each one's lowest
+    /// point with the usual ring around it. Returns how many tips were added.
+    pub fn support_islands(&mut self, rows: &[IslandRow]) -> usize {
+        if rows.is_empty() {
+            return 0;
+        }
+        self.push_undo();
+        let lift = self.resin_process.lift_from_plate;
+        let process = self.resin_process.clone();
+        let mut added = 0;
+        let mut ids: Vec<u64> = rows.iter().map(|r| r.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            // Every island of the model, in plate position, so the ring under one keeps off the others.
+            let shift = self.plate().objects.iter().find(|o| o.id == id).map(|o| Vec3::new(o.pos.x, o.pos.y, 0.0)).unwrap_or(Vec3::ZERO);
+            let others: Vec<supports::IslandSpot> = self.islands.get(&id).map(|c| c.spots.iter().map(|s| s.placed(shift)).collect()).unwrap_or_default();
+            let Some(o) = self.plate_mut().objects.iter_mut().find(|o| o.id == id) else { continue };
+            let world = o.world_mesh();
+            let bvh = crate::mesh::Bvh::new(&world);
+            let inv = o.matrix().inverse();
+            let normal_m = o.matrix().transpose();
+            let first = o.support_points.is_empty();
+            for r in rows.iter().filter(|r| r.id == id) {
+                for (k, t) in supports::island_support(&world, &bvh, &r.spot, &others, &process).into_iter().enumerate() {
+                    o.support_points.push(supports::SupportPoint {
+                        pos: inv.transform_point3(t.pos).to_array(),
+                        normal: normal_m.transform_vector3(t.normal).normalize_or_zero().to_array(),
+                        // The tip under the island counts as placed by hand; its ring as automatic.
+                        manual: k == 0,
+                        critical: t.critical,
+                        size: None,
+                        tooth: false,
+                    });
+                    added += 1;
+                }
+            }
+            // Clear the plate so a first support has room to reach it, as a click does.
+            if first {
+                let (a, _) = o.world_bounds();
+                if a.z < lift {
+                    o.drop_to_plate(lift);
+                }
+            }
+        }
+        added
     }
 
     /// Lift a model off the plate and find everywhere it needs holding. The
@@ -1416,20 +1560,24 @@ impl App {
     }
 
     pub fn handle_keys(&mut self, ctx: &egui::Context) {
-        // While a new key is being picked, the keypress belongs to that; in a text field, Delete
-        // deletes text; an open menu, or the menu bar holding the keyboard (Alt or F10), drives the keys.
-        if self.capturing.is_some()
-            || ctx.egui_wants_keyboard_input()
-            || craft_menu::bar::is_open(ctx)
-            || craft_menu::bar::is_focused(ctx)
-        {
+        // The plate keeps the keyboard after its right-click menu closes: that is no field to type
+        // into, so the keys run as when nothing has the keyboard.
+        let field = ctx.memory(|m| m.focused()).filter(|id| Some(*id) != self.plate_view);
+        let typed = ctx.input(|i| i.events.iter().any(types_text));
+        self.typed_in = (field, field.is_some() && (typed || (self.typed_in.0 == field && self.typed_in.1)));
+        // While a new key is being picked, the keypress belongs to that; an open menu, or the menu
+        // bar holding the keyboard (Alt or F10), drives the keys.
+        if self.capturing.is_some() || craft_menu::bar::is_open(ctx) || craft_menu::bar::is_focused(ctx) {
             self.delete_pressed = false;
             return;
         }
+        // In a text field, Delete deletes text and letters are typed. Only undo and redo still
+        // reach the plate, until something is typed: from then on they take back the typing.
+        let kept = |c: Command, b: &crate::keys::Binding| field.is_some() && (self.typed_in.1 || !b.modifiers().command || !matches!(c, Command::Undo | Command::Redo));
         let mut commands = Vec::new();
         ctx.input_mut(|i| {
             for (command, b) in self.keys.in_matching_order() {
-                if i.consume_key(b.modifiers(), b.key) {
+                if !kept(command, &b) && i.consume_key(b.modifiers(), b.key) {
                     commands.push(command);
                 }
             }
@@ -1437,8 +1585,7 @@ impl App {
         // The Delete key seen in the window's own input but not here, with nothing else focused:
         // the runtime kept it from the plate (on Windows it did, #128). It still deletes the
         // selection. A focused field or list keeps its Delete.
-        let plate_has_keys = ctx.memory(|m| m.focused()).is_none_or(|id| Some(id) == self.plate_view);
-        if std::mem::take(&mut self.delete_pressed) && plate_has_keys && !commands.contains(&Command::Delete) {
+        if std::mem::take(&mut self.delete_pressed) && field.is_none() && !commands.contains(&Command::Delete) {
             commands.push(Command::Delete);
         }
         for c in commands {
@@ -1634,6 +1781,113 @@ pub(super) fn delete_pressed(keys: &crate::keys::Keymap, events: &[egui::Event])
     })
 }
 
+/// Whether `event` changes the text of the field that holds the keyboard.
+fn types_text(event: &egui::Event) -> bool {
+    use egui::{Event, Key};
+    matches!(event, Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_) | Event::Key { key: Key::Backspace | Key::Delete, pressed: true, .. })
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::super::StartOptions;
+    use super::*;
+    use egui::{Event, Id, Key, Modifiers};
+
+    /// One frame's key handling, with `focus` holding the keyboard as it does while drawn.
+    fn frame(app: &mut App, ctx: &egui::Context, focus: Option<Id>, events: Vec<Event>) {
+        let input = egui::RawInput { events, ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            ui.memory_mut(|m| match focus {
+                Some(id) => m.request_focus(id),
+                None => m.stop_text_input(),
+            });
+            app.handle_keys(ui.ctx());
+        })
+        .textures_delta
+        .clear();
+    }
+
+    fn press(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    fn app() -> (App, egui::Context) {
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, StartOptions { empty: true, no_session: true, ..Default::default() });
+        app.plate_view = Some(Id::new("plate"));
+        app.push_undo();
+        (app, ctx)
+    }
+
+    #[test]
+    fn keys_still_run_when_the_plate_holds_the_keyboard() {
+        // Closing the plate's right-click menu leaves the keyboard with the plate.
+        let (mut app, ctx) = app();
+        let plate = app.plate_view;
+        frame(&mut app, &ctx, plate, vec![press(Key::Z, Modifiers::COMMAND)]);
+        assert!(app.undo.is_empty(), "Ctrl+Z takes back the last step");
+        app.tool = Tool::Move;
+        frame(&mut app, &ctx, plate, vec![press(Key::R, Modifiers::NONE)]);
+        assert!(app.tool == Tool::Rotate, "a plain key picks its tool");
+    }
+
+    #[test]
+    fn undo_reaches_the_plate_from_a_field_until_something_is_typed() {
+        let (mut app, ctx) = app();
+        let (field, other) = (Some(Id::new("field")), Some(Id::new("other field")));
+        app.tool = Tool::Move;
+        frame(&mut app, &ctx, field, vec![press(Key::R, Modifiers::NONE)]);
+        assert!(app.tool == Tool::Move, "letters belong to the field");
+        frame(&mut app, &ctx, field, vec![press(Key::Z, Modifiers::COMMAND)]);
+        assert!(app.undo.is_empty(), "nothing typed yet, so Ctrl+Z is the plate's");
+
+        app.push_undo();
+        frame(&mut app, &ctx, field, vec![Event::Text("5".into())]);
+        frame(&mut app, &ctx, field, vec![press(Key::Z, Modifiers::COMMAND)]);
+        assert_eq!(app.undo.len(), 1, "after typing, Ctrl+Z is the field's");
+        frame(&mut app, &ctx, other, vec![press(Key::Z, Modifiers::COMMAND)]);
+        assert!(app.undo.is_empty(), "typing in one field doesn't count for the next");
+    }
+}
+
+#[cfg(test)]
+mod island_tests {
+    use super::*;
+
+    #[test]
+    fn marks_stay_while_a_moved_model_is_looked_at_again() {
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, crate::app::StartOptions { empty: true, no_session: true, ..Default::default() });
+        let mut m = crate::mesh::make_box(Vec3::splat(10.0));
+        m.append(&crate::mesh::make_box(Vec3::splat(3.0)).transformed(&Mat4::from_translation(Vec3::new(14.0, 0.0, 5.0))));
+        let mut o = PlateObject::new("parts", m);
+        o.pos = Vec3::new(40.0, 40.0, 0.0);
+        o.drop_to_plate(0.0);
+        let id = o.id;
+        app.plate_mut().objects.push(o);
+        let found = |app: &mut App| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while app.refresh_islands() {
+                assert!(std::time::Instant::now() < end, "still looking");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        found(&mut app);
+        let (key, count) = (app.islands[&id].key.clone(), app.islands[&id].spots.len());
+        assert_eq!(count, 1);
+        // Moved: the old mark is still there while the search runs, then a new result takes its place.
+        app.plate_mut().objects[0].pos.x += 0.02;
+        app.refresh_islands();
+        assert_eq!(app.islands[&id].spots.len(), 1);
+        found(&mut app);
+        assert!(app.islands[&id].key != key && app.islands[&id].spots.len() == 1);
+        // Turned: the old mark would sit in the wrong place.
+        app.plate_mut().objects[0].rot *= glam::Quat::from_rotation_z(0.5);
+        app.refresh_islands();
+        assert!(!app.islands.contains_key(&id));
+    }
+}
+
 #[cfg(test)]
 mod merge_tests {
     #[test]
@@ -1684,6 +1938,18 @@ fn shape_outcome(region: crate::geom::Region, tools: &super::ShapeTools, target:
     }
 }
 
+/// One island the support tool lists: which object, its lowest point relative
+/// to the object's place (to know it again), and where it is now.
+#[derive(Clone, Debug)]
+pub struct IslandRow {
+    pub id: u64,
+    pub rel: Vec3,
+    pub spot: supports::IslandSpot,
+    /// Its coloured surface, kept relative like the cache, and how far to move it sideways.
+    pub mesh: u64,
+    pub shift: Vec3,
+}
+
 /// A model on the plate as the filament slicer takes it: placed where it prints, with its own
 /// settings. The slice and the support preview build theirs the same way.
 pub(super) fn job_object(o: &PlateObject) -> JobObject {
@@ -1711,5 +1977,38 @@ pub(super) fn job_object(o: &PlateObject) -> JobObject {
         plugin_data: o.plugin_data.clone(),
         pose: o.matrix(),
         ..Default::default()
+    }
+}
+
+/// How close a built support's tip must be to a spot with none of its own to
+/// hold it: the same reach as for a part starting in mid-air.
+const HOLDS_WITHIN: f32 = 1.5;
+
+/// The spots no support could be built for (`failed`) that no built support
+/// holds either: a touch point not among the failed ones within reach.
+fn still_unheld(failed: &[Vec3], touch: &[Vec3]) -> Vec<Vec3> {
+    let is_failed = |p: Vec3| failed.iter().any(|f| f.distance(p) < 1e-3);
+    let built: Vec<Vec3> = touch.iter().copied().filter(|p| !is_failed(*p)).collect();
+    failed.iter().copied().filter(|f| !built.iter().any(|b| b.distance(*f) < HOLDS_WITHIN)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_support_placed_next_to_a_spot_with_none_clears_it() {
+        let spot = Vec3::new(10.0, 10.0, 5.0);
+        let far = Vec3::new(30.0, 10.0, 5.0);
+        // Only the spot's own touch point: nothing holds it.
+        assert_eq!(still_unheld(&[spot], &[spot, far]), vec![spot]);
+        // A support built 1 mm away holds it.
+        let near = spot + Vec3::new(1.0, 0.0, 0.2);
+        assert!(still_unheld(&[spot], &[spot, near, far]).is_empty());
+        // One that failed as well does not.
+        assert_eq!(still_unheld(&[spot, near], &[spot, near, far]), vec![spot, near]);
+        // Nor does one 2 mm away.
+        let off = spot + Vec3::new(2.0, 0.0, 0.0);
+        assert_eq!(still_unheld(&[spot], &[spot, off]), vec![spot]);
     }
 }
