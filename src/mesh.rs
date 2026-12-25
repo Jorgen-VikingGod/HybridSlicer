@@ -265,7 +265,8 @@ impl Mesh {
         // cancel out, so both go. Removing only one would leave a one-sided
         // sheet inside the model that fills layers out to the edge of the screen.
         let facing = |t: &[u32; 3]| {
-            let r = t.iter().position(|v| v == t.iter().min().unwrap()).unwrap();
+            // Start from the lowest corner; the order of the other two gives the facing.
+            let r = if t[0] <= t[1] && t[0] <= t[2] { 0 } else if t[1] <= t[2] { 1 } else { 2 };
             t[(r + 1) % 3] < t[(r + 2) % 3]
         };
         // Per set of corners: how many more faces look one way than the other.
