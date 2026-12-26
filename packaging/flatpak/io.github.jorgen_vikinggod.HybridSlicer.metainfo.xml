@@ -67,6 +67,12 @@
     <display_length compare="ge">1000</display_length>
   </requires>
   <releases>
+    <release version="0.36.1" date="2026-12-26">
+      <description>
+        <p>Start, end and layer scripts brought over from OrcaSlicer, Bambu Studio and PrusaSlicer have their placeholders, sums and if blocks filled in, so the printer no longer stops on a line it can't read. A line with a placeholder HybridSlicer doesn't know becomes a comment, and the slice warns about it. Printer instructions change only for scripts with placeholders that weren't filled in before.</p>
+      </description>
+      <url>https://github.com/Jorgen-VikingGod/HybridSlicer/releases/tag/v0.36.1</url>
+    </release>
     <release version="0.36.0" date="2026-12-25">
       <description>
         <p>The resin support tool shows the parts that start in mid-air while you place supports, steps through them and supports them; spots no support can reach are painted on the model, and floating parts are ringed in the 3D preview. Resin supports are slimmer, the shortcuts work again after the right-click menu, and repair handles models glued wall to wall. Printer instructions change for new automatic resin supports and for models with parts glued wall to wall.</p>
