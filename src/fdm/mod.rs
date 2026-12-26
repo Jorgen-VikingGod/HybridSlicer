@@ -13,6 +13,7 @@ pub mod painting;
 pub mod plan;
 pub mod skeleton;
 pub mod support;
+pub mod template;
 pub mod thumbnails;
 #[cfg(test)]
 mod tests;
