@@ -1,0 +1,23 @@
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Sat, 26 Dec 2026 09:33:26 +0000
+Label: HybridSlicer
+Origin: HybridSlicer
+Suite: stable
+MD5Sum:
+ 376928bc4d96f31b57c59ce7b9a4358a              148 Release
+ 90aefef78333b78eae4a2ab7363bd6db            12160 main/binary-amd64/Packages
+ 4e78d64bc1ec75d319a49560601e8ca6             3307 main/binary-amd64/Packages.gz
+SHA1:
+ 84acc0e82b54c2a18f82cca282fa21bca1245b27              148 Release
+ accec80833115a9f7f5214263f77af3a6fc27c83            12160 main/binary-amd64/Packages
+ cde2152e481adc03c7e53eeb9a742d6a5459a4ed             3307 main/binary-amd64/Packages.gz
+SHA256:
+ 8da05fda164a74c20cad6973d4193ac072a62c99846fe7acebd3925ea965092d              148 Release
+ e9cd10368a2fb9830e493f79cb24ff2c1257c345e62946f264d07fe6e3522cbd            12160 main/binary-amd64/Packages
+ 4aaf3103eafcddf863a2664b5b5b928e9f079701411210c496b1e13a7d13343f             3307 main/binary-amd64/Packages.gz
+SHA512:
+ 1cd1fec12b167b3cfa38dd34f7c0a9d485e7f9b77ec4d47f787b239613c22af9317e9867d51c60883de36af8ebcf6598c34af95c1da88686accc4ef3c1d6c310              148 Release
+ d4b83cee88860fbb1aa44bc39b169c5ba27c977bed7bb76bb8bb9f10f5035170781e1b00b04234f29c0091ce1048b01645808118ba5269787e35031013260c4a            12160 main/binary-amd64/Packages
+ 1405cdaf3f967b956c19517d384b95fe385aa15a58dc9fc478f61dd4a40fea085bab80403f9773c6980eedeff833794ab696a5a75405833f69c1d59dbdf5e0c7             3307 main/binary-amd64/Packages.gz
