@@ -1,6 +1,7 @@
 //! Resin supports: finding where the model needs holding, and building the
 //! heads, pillars, branches, braces and raft that hold it.
 
+use super::links::{Rod, RodKind, SupportLink, SNAP};
 use super::skin::{rounded_skin, Row, SkinBox};
 use crate::geom;
 use crate::mesh::{make_frustum, make_sphere, Bvh, Mesh};
@@ -31,6 +32,10 @@ pub struct SupportPoint {
     /// edge or a corner: thicker than the settings give, so the part can't twist.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tooth: bool,
+    /// The spot on another support this one should branch from, chosen by hand. When no
+    /// support is near it any more, or the way there is blocked, it stands like any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach: Option<[f32; 3]>,
 }
 
 /// How thick one support is. The person can keep the sizes of the supports
@@ -60,11 +65,13 @@ pub struct Target {
     pub size: Option<SupportSize>,
     /// Thicker than its sizes say, to steady a part standing on an edge.
     pub tooth: bool,
+    /// The spot on another support to branch from, chosen by hand.
+    pub attach: Option<Vec3>,
 }
 
 impl From<(Vec3, Vec3)> for Target {
     fn from((pos, normal): (Vec3, Vec3)) -> Self {
-        Target { pos, normal, critical: true, size: None, tooth: false }
+        Target { pos, normal, critical: true, size: None, tooth: false, attach: None }
     }
 }
 
@@ -295,7 +302,7 @@ fn rim_points(mesh: &Mesh, bvh: &Bvh, cos_limit: f32, step: f32, inset: f32) -> 
             }
             if entered_from_air(bvh, point, mn.z, mx.z) {
                 near.add(point);
-                out.push(Target { pos: point, normal: normals[face], critical: false, size: None, tooth: false });
+                out.push(Target { pos: point, normal: normals[face], critical: false, size: None, tooth: false, attach: None });
             }
         }
     }
@@ -657,7 +664,7 @@ fn island_cap(scan: &IslandScan, f: &FoundIsland, free: &FreePart, reach: f32, b
 /// tip at its lowest point and the usual small ring around it. Tips of the
 /// ring that would land on one of the `others`, islands of their own, are left out.
 pub fn island_support(mesh: &Mesh, bvh: &Bvh, spot: &IslandSpot, others: &[IslandSpot], p: &ResinProcess) -> Vec<Target> {
-    let mut out = vec![Target { pos: spot.low, normal: spot.normal, critical: true, size: None, tooth: false }];
+    let mut out = vec![Target { pos: spot.low, normal: spot.normal, critical: true, size: None, tooth: false, attach: None }];
     let ring = island_ring(bvh, spot.low, p.island_ring_count as usize, p.island_ring_radius, mesh.bounds().0.z);
     out.extend(ring.into_iter().filter(|t| !others.iter().any(|o| o.low.distance(spot.low) > 1e-3 && o.held_by(t.pos))));
     out
@@ -1041,7 +1048,7 @@ pub fn find_points_with(mesh: &Mesh, p: &ResinProcess, blocked: &[bool]) -> Vec<
     for (q, n) in island_starts(mesh, island_cell(mesh)) {
         if !near.any(q, 0.6, 0.6) {
             near.add(q);
-            out.push(Target { pos: q, normal: n, critical: true, size: None, tooth: false });
+            out.push(Target { pos: q, normal: n, critical: true, size: None, tooth: false, attach: None });
             // A single tip lets the first layers of a part tear off or wobble;
             // a small ring around it holds them steady.
             for t in island_ring(&bvh, q, ring_count, ring_r, bottom) {
@@ -1327,7 +1334,7 @@ fn place_by_coverage(spots: &[Spot], near: &mut Nearby, out: &mut Vec<Target>, p
         for s in spots {
             if !near.holds(s.pos, s.reach * scale) {
                 near.add(s.pos);
-                out.push(Target { pos: s.pos, normal: s.normal, critical: false, size: None, tooth: false });
+                out.push(Target { pos: s.pos, normal: s.normal, critical: false, size: None, tooth: false, attach: None });
             }
         }
         if pass + 1 < PASSES.len() && covered(spots, near) / total >= target {
@@ -1377,7 +1384,7 @@ fn island_ring(bvh: &Bvh, low: Vec3, count: usize, radius: f32, bottom: f32) -> 
         if hit.normal.z > -0.5 || !entered_from_air(bvh, hit.point, bottom, hit.point.z + 1.0) {
             continue;
         }
-        out.push(Target { pos: hit.point, normal: hit.normal, critical: false, size: None, tooth: false });
+        out.push(Target { pos: hit.point, normal: hit.normal, critical: false, size: None, tooth: false, attach: None });
     }
     out
 }
@@ -1499,7 +1506,7 @@ fn down_edge_points(mesh: &Mesh, bvh: &Bvh, cos_limit: f32, knife_step: f32, rim
             }
             if entered_from_air(bvh, on_edge + probe, mn.z, mx.z) {
                 near.add(point);
-                out.push(Target { pos: point, normal, critical: false, size: None, tooth: false });
+                out.push(Target { pos: point, normal, critical: false, size: None, tooth: false, attach: None });
             }
         }
     }
@@ -1530,6 +1537,12 @@ pub struct Structure {
     /// raft this is the number of triangles. The view draws it apart, so it
     /// can show see-through from below.
     pub raft_start: usize,
+    /// The straight pieces it is made of, to snap to and to click on.
+    pub rods: Vec<Rod>,
+    /// Which links placed by hand couldn't be built: no support near them, or no clear way.
+    pub loose: Vec<usize>,
+    /// Touch points that couldn't branch from the support chosen for them.
+    pub apart: Vec<Vec3>,
 }
 
 /// Split built supports into the supports themselves and their raft, at the
@@ -1625,19 +1638,62 @@ const THICKER_PER_HEAD: f32 = 0.1;
 const MOST_THICKER: f32 = 1.3;
 /// Pillars closer together than this are not braced to each other.
 const BRACE_NEAREST: f32 = 3.0;
+/// The furthest a short cone right beside its support may lean from upright, in degrees.
+const SHORT_LEAN: f32 = 75.0;
+/// How squarely a bridge has to leave the surface, as a cosine: about 78° at most.
+const BRIDGE_FACING: f32 = 0.2;
 /// Two ties count as different directions when they are more than 45° apart.
 const TWO_WAYS_COS: f32 = 0.7071;
 
-/// Build everything from contact points given in printing position.
+/// A place on a support that something placed by hand holds on to.
+struct Grip {
+    /// On the support's middle line.
+    at: Vec3,
+    pillar: Option<usize>,
+    /// How thick what holds on to it may be, as a radius.
+    neck: f32,
+}
+
+/// The support nearest to `spot`, if one is near enough: a pillar still to be built, or a
+/// finished piece that `fits`.
+fn grip(rods: &[Rod], pillars: &[Pillar], spot: Vec3, fits: impl Fn(&Rod) -> bool) -> Option<Grip> {
+    let mut best: Option<(f32, Grip)> = None;
+    let mut look = |rod: &Rod, pillar: Option<usize>, neck: f32| {
+        let at = rod.nearest(spot);
+        let off = at.distance(spot) - rod.r;
+        if off <= SNAP && best.as_ref().is_none_or(|b| off < b.0) {
+            best = Some((off, Grip { at, pillar, neck }));
+        }
+    };
+    for (i, pil) in pillars.iter().enumerate() {
+        let top = pil.xy.extend(pil.top);
+        look(&Rod { a: top, b: pil.xy.extend(pil.bottom), r: pil.shaft, kind: RodKind::Pillar, link: None }, Some(i), pil.neck);
+        if pil.head.distance(top) > 1e-3 {
+            look(&Rod { a: pil.head, b: top, r: pil.neck, kind: RodKind::Branch, link: None }, None, pil.neck);
+        }
+    }
+    for rod in rods.iter().filter(|r| fits(r)) {
+        look(rod, None, rod.r);
+    }
+    best.map(|b| b.1)
+}
+
+/// Build the supports for these contact points alone, with nothing placed between them by hand.
+#[cfg(test)]
+pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Structure {
+    build_with_links(points, &[], model, p)
+}
+
+/// Build everything from contact points and links given in printing position.
 ///
 /// Heads follow the pinhead idea from open-source slicers: a thin tip that
 /// sinks only slightly into the surface, then widens to a neck, so it snaps off
 /// cleanly. Every rod is checked against the model by its full thickness plus a
 /// clearance, so nothing grazes or fuses to the model. Supports only stand on the
 /// model when a part would otherwise fall off and there's no path to the plate.
-pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Structure {
+pub fn build_with_links(points: &[Target], links: &[SupportLink], model: &Mesh, p: &ResinProcess) -> Structure {
     let mut s = Structure::default();
-    if points.is_empty() {
+    if points.is_empty() && links.is_empty() {
         return s;
     }
     let bvh = Bvh::new(model);
@@ -1710,13 +1766,48 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
 
     // Highest points first, so lower ones can attach to pillars that exist.
     let mut ordered: Vec<Target> = points.to_vec();
-    ordered.sort_by(|a, b| b.pos.z.total_cmp(&a.pos.z));
+    // Those joined to another by hand come last, in the order they were placed: by then what
+    // they join is there.
+    ordered.sort_by(|a, b| match (a.attach, b.attach) {
+        (Some(_), Some(_)) => std::cmp::Ordering::Equal,
+        _ => a.attach.is_some().cmp(&b.attach.is_some()).then(b.pos.z.total_cmp(&a.pos.z)),
+    });
 
     let mut pillars: Vec<Pillar> = Vec::new();
     let mut out = Mesh::default();
     for t in ordered {
         let (point, normal) = (t.pos, t.normal.normalize_or_zero());
         let (tip_r, depth, shaft_r, neck_r, base_r) = sizes(&t);
+        let hold = t.attach.and_then(|spot| grip(&s.rods, &pillars, spot, Rod::takes_branches));
+        // Where a branch from here meets the support chosen by hand: at the spot clicked, or
+        // further down a pillar when it would lean too far.
+        let meets = |from: Vec3, steep: f32| {
+            let g = hold.as_ref()?;
+            let most = from.z - from.truncate().distance(g.at.truncate()) / steep.tan();
+            match g.pillar {
+                Some(i) => {
+                    let z = g.at.z.min(most);
+                    (z > pillars[i].bottom + shaft_r * 2.0).then(|| g.at.truncate().extend(z))
+                }
+                None => (g.at.z <= most).then_some(g.at),
+            }
+        };
+        // Right beside that support one short cone is enough.
+        let short = meets(point, SHORT_LEAN.to_radians()).filter(|join| {
+            let way = (*join - point).normalize_or_zero();
+            let start = point + way * (tip_r * 2.0 + CLEARANCE).min(p.tip_length * 0.5);
+            point.distance(*join) <= p.tip_length * 2.0 && way.dot(normal) > 0.0 && clear_rod(start, *join, neck_r, false)
+        });
+        if let Some(join) = short {
+            add_tip(&mut out, p.tip_shape, point, normal, depth, tip_r, join, neck_r);
+            s.rods.push(Rod { a: point, b: join, r: neck_r, kind: RodKind::Branch, link: None });
+            s.branches += 1;
+            if let Some(i) = hold.as_ref().and_then(|g| g.pillar) {
+                pillars[i].branches += 1;
+                pillars[i].carried += 1;
+            }
+            continue;
+        }
         // Leave along the surface's own direction, but never lean further
         // from straight down than the critical angle.
         let flat = Vec3::new(normal.x, normal.y, 0.0);
@@ -1759,6 +1850,25 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
         let mut joint = point + leave * p.tip_length;
         if joint.z < base_z + shaft_r {
             joint.z = base_z + shaft_r;
+        }
+
+        // A branch to the support chosen by hand.
+        if let Some(join) = meets(joint, max_lean).filter(|join| clear(joint, *join, neck_r)) {
+            add_tip(&mut out, p.tip_shape, point, normal, depth, tip_r, joint, neck_r);
+            out.append(&make_sphere(joint, neck_r, sides, 5));
+            out.append(&make_frustum(joint, join, neck_r, neck_r, sides));
+            out.append(&make_sphere(join, neck_r, sides, 5));
+            s.rods.push(Rod { a: joint, b: join, r: neck_r, kind: RodKind::Branch, link: None });
+            s.branches += 1;
+            if let Some(i) = hold.as_ref().and_then(|g| g.pillar) {
+                pillars[i].branches += 1;
+                pillars[i].carried += 1;
+            }
+            continue;
+        }
+
+        if t.attach.is_some() {
+            s.apart.push(point);
         }
 
         // Find where this head can go before adding anything for it.
@@ -1875,6 +1985,7 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
             out.append(&make_frustum(joint, knee, neck_r, neck_r, sides));
             out.append(&make_sphere(knee, neck_r, sides, 5));
             out.append(&make_frustum(knee, ground + way * depth, neck_r, tip_r, sides));
+            s.rods.push(Rod { a: joint, b: knee, r: neck_r, kind: RodKind::Branch, link: None });
             s.landed_on_model += 1;
             continue;
         }
@@ -1884,6 +1995,7 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
             // reaches it with a branch drawn with the pillar below.
             out.append(&make_frustum(joint, top, neck_r, neck_r, sides));
             out.append(&make_sphere(top, neck_r, sides, 5));
+            s.rods.push(Rod { a: joint, b: top, r: neck_r, kind: RodKind::Branch, link: None });
             let pil = &mut pillars[i];
             pil.xy = top.truncate();
             pil.top = top.z;
@@ -1898,6 +2010,7 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
         if let Some(i) = joined {
             out.append(&make_frustum(joint, top, neck_r, neck_r, sides));
             out.append(&make_sphere(top, neck_r, sides, 5));
+            s.rods.push(Rod { a: joint, b: top, r: neck_r, kind: RodKind::Branch, link: None });
             pillars[i].branches += 1;
             pillars[i].carried += 1;
             s.branches += 1;
@@ -1926,6 +2039,7 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
         if pil.head.distance(top) > 1e-3 {
             out.append(&make_frustum(pil.head, top, pil.neck, pil.neck, sides));
             out.append(&make_sphere(top, pil.neck, sides, 5));
+            s.rods.push(Rod { a: pil.head, b: top, r: pil.neck, kind: RodKind::Branch, link: None });
             s.branches += 1;
         }
         let grow = (1.0 + THICKER_PER_HEAD * (pil.carried - 1) as f32).min(MOST_THICKER);
@@ -1960,6 +2074,7 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
                 let to = Vec3::new(pillars[b].xy.x, pillars[b].xy.y, z + d);
                 if clear(from, to, brace_r) {
                     out.append(&make_frustum(from, to, brace_r, brace_r, 8));
+                    s.rods.push(Rod { a: from, b: to, r: brace_r, kind: RodKind::Brace, link: None });
                     s.braces += 1;
                     built = true;
                 }
@@ -1969,6 +2084,24 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
         }
         built
     };
+    // The foot of a strut leaning at 45° from `height` above the plate, the first of these ways
+    // that is clear.
+    let strut_foot = |from: Vec3, height: f32, strut_r: f32, ways: Vec<Vec2>| {
+        ways.into_iter().find_map(|w| {
+            let foot = (from.truncate() + w * height).extend(base_z);
+            (clear(from, foot + Vec3::Z * strut_r, strut_r) && drops_clear(foot + Vec3::Z * (strut_r * 2.0), strut_r)).then_some(foot)
+        })
+    };
+    let strut = |out: &mut Mesh, s: &mut Structure, from: Vec3, foot: Vec3, strut_r: f32, base: f32, link: Option<usize>| {
+        out.append(&make_frustum(from, foot, strut_r, strut_r * 1.5, sides));
+        out.append(&make_sphere(from, strut_r, sides, 5));
+        if let Some(z) = feet_at {
+            add_foot(out, foot.truncate(), z, base * 0.7, strut_r * 1.5, p.base_disc, foot_height);
+        }
+        s.rods.push(Rod { a: from, b: foot, r: strut_r, kind: RodKind::Kickstand, link });
+        s.kickstands += 1;
+    };
+    let around = || -> Vec<Vec2> { (0..12).map(|k| Vec2::from_angle(k as f32 / 12.0 * std::f32::consts::TAU)).collect() };
     match p.bracing {
         Bracing::Off => {}
         Bracing::Light => {
@@ -2051,28 +2184,70 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
                 let from = pil.xy.extend(pil.bottom + height);
                 let strut_r = pil.neck * 0.8;
                 let across = tied[i].first().map(|d| d.perp());
-                let mut ways: Vec<Vec2> = (0..12).map(|k| Vec2::from_angle(k as f32 / 12.0 * std::f32::consts::TAU)).collect();
+                let mut ways = around();
                 if let Some(a) = across {
                     ways.sort_by(|x, y| y.dot(a).abs().total_cmp(&x.dot(a).abs()));
                 }
-                let found = ways.into_iter().find_map(|w| {
-                    let foot = (pil.xy + w * height).extend(pil.bottom);
-                    (clear(from, foot + Vec3::Z * strut_r, strut_r) && drops_clear(foot + Vec3::Z * (strut_r * 2.0), strut_r)).then_some(foot)
-                });
-                match found {
+                match strut_foot(from, height, strut_r, ways) {
                     Some(foot) => {
-                        out.append(&make_frustum(from, foot, strut_r, strut_r * 1.5, sides));
-                        out.append(&make_sphere(from, strut_r, sides, 5));
-                        if let Some(z) = feet_at {
-                            add_foot(&mut out, foot.truncate(), z, pil.base * 0.7, strut_r * 1.5, p.base_disc, foot_height);
-                        }
+                        strut(&mut out, &mut s, from, foot, strut_r, pil.base, None);
                         kick_feet.push((foot.truncate(), strut_r * 1.5));
-                        s.kickstands += 1;
                         held[i] = true;
                     }
                     None => s.unbraced += 1,
                 }
             }
+        }
+    }
+
+    // What was placed by hand between supports and parts of the model.
+    for (k, link) in links.iter().enumerate() {
+        let built = match *link {
+            SupportLink::Bridge { from, from_normal, to, to_normal } => {
+                let ends = [(from, from_normal), (to, to_normal)].map(|(p, n)| Target::from((Vec3::from(p), Vec3::from(n).normalize_or_zero())));
+                add_bridge(&mut out, &mut s, k, &ends, &sizes, &|a, b, r| clear_rod(a, b, r, false), p)
+            }
+            SupportLink::Brace { from, to } => {
+                let ends = [from, to].map(|e| grip(&s.rods, &pillars, e.into(), Rod::takes_braces));
+                match ends {
+                    [Some(a), Some(b)] if a.at.distance(b.at) >= 1.0 && (a.pillar.is_none() || a.pillar != b.pillar) => {
+                        let thinner = a.neck.min(b.neck);
+                        let r = if p.brace_diameter > 0.0 { (p.brace_diameter * 0.5).min(thinner) } else { thinner * 0.7 };
+                        let free = clear(a.at, b.at, r);
+                        if free {
+                            out.append(&make_frustum(a.at, b.at, r, r, 8));
+                            s.rods.push(Rod { a: a.at, b: b.at, r, kind: RodKind::Brace, link: Some(k) });
+                            s.braces += 1;
+                            for i in [a.pillar, b.pillar].into_iter().flatten() {
+                                held[i] = true;
+                            }
+                        }
+                        free
+                    }
+                    _ => false,
+                }
+            }
+            SupportLink::Kickstand { at } => grip(&s.rods, &pillars, at.into(), Rod::takes_braces).is_some_and(|g| {
+                let strut_r = g.neck * 0.8;
+                let height = g.at.z - base_z;
+                // Towards the side that was clicked first, then further and further round.
+                let side = (Vec3::from(at) - g.at).truncate().normalize_or_zero();
+                let mut ways = around();
+                ways.sort_by(|a, b| b.dot(side).total_cmp(&a.dot(side)));
+                let foot = if height > strut_r * 4.0 { strut_foot(g.at, height, strut_r, ways) } else { None };
+                if let Some(foot) = foot {
+                    let base = g.pillar.map_or(p.base_diameter * 0.5, |i| pillars[i].base);
+                    strut(&mut out, &mut s, g.at, foot, strut_r, base, Some(k));
+                    kick_feet.push((foot.truncate(), strut_r * 1.5));
+                    if let Some(i) = g.pillar {
+                        held[i] = true;
+                    }
+                }
+                foot.is_some()
+            }),
+        };
+        if !built {
+            s.loose.push(k);
         }
     }
 
@@ -2088,6 +2263,7 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
             add_foot(&mut out, pil.xy, z, pil.base.max(foot_r * 1.5), foot_r, p.base_disc, foot_height.min(top.z - z));
         }
         pil.radius = foot_r;
+        s.rods.push(Rod { a: top, b: foot, r: foot_r, kind: RodKind::Pillar, link: None });
     }
 
     s.raft_start = out.t.len();
@@ -2104,6 +2280,48 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
     }
     s.mesh = out;
     s
+}
+
+/// A bridge from one spot on the model to another, straight across, with a tip at each end. A
+/// short one is a single body; a longer one is thicker in the middle. Returns whether there was
+/// a clear way for it.
+fn add_bridge(out: &mut Mesh, s: &mut Structure, link: usize, ends: &[Target; 2], sizes: &dyn Fn(&Target) -> (f32, f32, f32, f32, f32), clear: &dyn Fn(Vec3, Vec3, f32) -> bool, p: &ResinProcess) -> bool {
+    let [a, b] = ends;
+    let len = a.pos.distance(b.pos);
+    let way = (b.pos - a.pos).normalize_or_zero();
+    let (ca, cb) = (way.dot(a.normal), -way.dot(b.normal));
+    // It has to leave both surfaces, not run along them or into them.
+    if len < 0.5 || ca < BRIDGE_FACING || cb < BRIDGE_FACING {
+        return false;
+    }
+    let ((tip_a, depth_a, shaft_a, neck_a, _), (tip_b, depth_b, shaft_b, neck_b, _)) = (sizes(a), sizes(b));
+    let neck = neck_a.min(neck_b);
+    // The thin ends may sit right against the surfaces. On a slanted one the full width comes
+    // free a little further out.
+    let room = |tip: f32, c: f32| ((tip * 2.0 + CLEARANCE).min(p.tip_length * 0.5) + (neck + CLEARANCE) * (1.0 - c * c).max(0.0).sqrt() / c).min(len * 0.4);
+    if !clear(a.pos + way * room(tip_a, ca), b.pos - way * room(tip_b, cb), neck) {
+        return false;
+    }
+    let middle = (a.pos + b.pos) * 0.5;
+    if len <= p.tip_length * 3.0 {
+        add_tip(out, p.tip_shape, a.pos, a.normal, depth_a, tip_a, middle, neck);
+        add_tip(out, p.tip_shape, b.pos, b.normal, depth_b, tip_b, middle, neck);
+        out.append(&make_sphere(middle, neck, 10, 5));
+        s.rods.push(Rod { a: a.pos, b: b.pos, r: neck, kind: RodKind::Bridge, link: Some(link) });
+        return true;
+    }
+    let (ja, jb) = (a.pos + way * p.tip_length, b.pos - way * p.tip_length);
+    let shaft = shaft_a.min(shaft_b);
+    let wide = if clear(ja, jb, shaft) { shaft } else { neck };
+    add_tip(out, p.tip_shape, a.pos, a.normal, depth_a, tip_a, ja, neck);
+    add_tip(out, p.tip_shape, b.pos, b.normal, depth_b, tip_b, jb, neck);
+    for j in [ja, jb] {
+        out.append(&make_sphere(j, neck, 10, 5));
+        out.append(&make_frustum(j, middle, neck, wide, 10));
+    }
+    out.append(&make_sphere(middle, wide, 10, 5));
+    s.rods.push(Rod { a: a.pos, b: b.pos, r: wide, kind: RodKind::Bridge, link: Some(link) });
+    true
 }
 
 /// How high the raft must keep clear of the model.
@@ -2564,7 +2782,7 @@ mod tests {
 
     #[test]
     fn new_automatic_tips_keep_clear_of_kept_supports() {
-        let tip = |x: f32| Target { pos: Vec3::new(x, 0.0, 5.0), normal: Vec3::NEG_Z, critical: false, size: None, tooth: false };
+        let tip = |x: f32| Target { pos: Vec3::new(x, 0.0, 5.0), normal: Vec3::NEG_Z, critical: false, size: None, tooth: false, attach: None };
         let new = vec![tip(0.0), tip(1.5), tip(4.0), tip(8.0)];
         let kept = [Vec3::new(1.0, 0.0, 5.0)];
         let left: Vec<f32> = clear_of_kept(new, &kept, 2.0).iter().map(|t| t.pos.x).collect();
@@ -2877,7 +3095,7 @@ mod tests {
         // pillar, close enough to be braced together.
         let m = make_box(Vec3::new(30.0, 6.0, 4.0)).transformed(&Mat4::from_translation(Vec3::new(30.0, 42.0, 40.0)));
         let heads = [Vec2::new(38.0, 45.0), Vec2::new(52.0, 45.0)];
-        let targets: Vec<Target> = heads.iter().map(|xy| Target { pos: xy.extend(40.0), normal: -Vec3::Z, critical: false, size: None, tooth: false }).collect();
+        let targets: Vec<Target> = heads.iter().map(|xy| Target { pos: xy.extend(40.0), normal: -Vec3::Z, critical: false, size: None, tooth: false, attach: None }).collect();
         // Widest the support gets just above the foot, around each head.
         let foot = |q: &ResinProcess| {
             let s = build_structure(&targets, &m, q);
@@ -2906,7 +3124,7 @@ mod tests {
         let mut m = block.clone();
         m.append(&slab);
         let spot = Vec3::new(61.3, 57.7, 11.2);
-        let t = Target { pos: spot, normal: -Vec3::Z, critical: true, size: None, tooth: false };
+        let t = Target { pos: spot, normal: -Vec3::Z, critical: true, size: None, tooth: false, attach: None };
         let p = ResinProcess { supports_on_model: false, ..proc() };
         let s = build_structure(&[t], &m, &p);
         assert_eq!((s.unreachable, s.pillars), (1, 0));
@@ -3315,7 +3533,7 @@ mod tests {
         let rod = make_frustum(Vec3::new(20.0, 30.0, 8.5), Vec3::new(50.0, 30.0, 8.5), 0.5, 0.5, 24);
         let block = make_box(Vec3::splat(20.0)).transformed(&Mat4::from_translation(Vec3::new(40.0, 40.0, 6.0)));
         let (rb, bb) = (Bvh::new(&rod), Bvh::new(&block));
-        let under = Target { pos: Vec3::new(35.0, 30.0, 8.0), normal: -Vec3::Z, critical: false, size: None, tooth: false };
+        let under = Target { pos: Vec3::new(35.0, 30.0, 8.0), normal: -Vec3::Z, critical: false, size: None, tooth: false, attach: None };
         let w = free_width(&rb, under.pos, under.normal);
         assert!((w - 1.0).abs() < 0.05, "the rod measures {w} mm across");
         assert!(free_width(&bb, Vec3::new(50.0, 50.0, 6.0), -Vec3::Z) > 15.0);
@@ -3424,7 +3642,7 @@ mod tests {
         // One support under each: the pillar under the big model is thicker by
         // the factor, the one under the small model is as set.
         let under = |m: &Mesh, q: &ResinProcess| {
-            let t = Target { pos: Vec3::new(45.0, 45.0, 6.0), normal: -Vec3::Z, critical: false, size: None, tooth: false };
+            let t = Target { pos: Vec3::new(45.0, 45.0, 6.0), normal: -Vec3::Z, critical: false, size: None, tooth: false, attach: None };
             let s = build_structure(&[t], m, q);
             // Widest point of the shaft half way down.
             s.mesh.v.iter().filter(|v| (v.z - 2.5).abs() < 1.6 && v.truncate().distance(Vec2::new(45.0, 45.0)) < 3.0).map(|v| v.truncate().distance(Vec2::new(45.0, 45.0))).fold(0.0f32, f32::max)
@@ -3545,7 +3763,7 @@ mod tests {
         (light.raft, heavy.raft) = (false, false);
         SupportPreset::Light.apply(&mut light);
         SupportPreset::Heavy.apply(&mut heavy);
-        let at = |size| vec![Target { pos: Vec3::new(45.0, 45.0, 6.0), normal: -Vec3::Z, critical: false, size, tooth: false }];
+        let at = |size| vec![Target { pos: Vec3::new(45.0, 45.0, 6.0), normal: -Vec3::Z, critical: false, size, tooth: false, attach: None }];
         let volume = |t: &[Target], p: &ResinProcess| build_structure(t, &m, p).mesh.volume();
         let light_now = volume(&at(None), &light);
         let heavy_now = volume(&at(None), &heavy);
@@ -3555,7 +3773,7 @@ mod tests {
         assert_eq!(volume(&at(Some(SupportSize::of(&heavy))), &light), heavy_now);
         // Kept and new supports side by side: a light one and a heavy one.
         let mut both = at(Some(SupportSize::of(&light)));
-        both.push(Target { pos: Vec3::new(42.0, 42.0, 6.0), normal: -Vec3::Z, critical: false, size: None, tooth: false });
+        both.push(Target { pos: Vec3::new(42.0, 42.0, 6.0), normal: -Vec3::Z, critical: false, size: None, tooth: false, attach: None });
         let s = build_structure(&both, &m, &heavy);
         // The heavy one does not hang off the thinner pillar of the light one.
         assert_eq!(s.pillars, 2);
@@ -3569,7 +3787,7 @@ mod tests {
         let mut m = make_box(base.1 - base.0).transformed(&Mat4::from_translation(base.0));
         m.append(&make_box(hood.1 - hood.0).transformed(&Mat4::from_translation(hood.0)));
         let p = proc();
-        let surface_only: Vec<Target> = vec![Target { pos: Vec3::new(35.0, 35.0, 18.0), normal: -Vec3::Z, critical: false, size: None, tooth: false }];
+        let surface_only: Vec<Target> = vec![Target { pos: Vec3::new(35.0, 35.0, 18.0), normal: -Vec3::Z, critical: false, size: None, tooth: false, attach: None }];
         let s = build_structure(&surface_only, &m, &p);
         assert_eq!(s.landed_on_model, 0);
         assert_eq!(s.skipped, 1);
@@ -3587,7 +3805,7 @@ mod tests {
     /// Two heads far enough apart for a pillar each, `apart` mm.
     fn two_pillars(apart: f32, p: &ResinProcess) -> Structure {
         let m = high_plate();
-        let at = |x: f32| Target { pos: Vec3::new(x, 45.0, 25.0), normal: -Vec3::Z, critical: true, size: None, tooth: false };
+        let at = |x: f32| Target { pos: Vec3::new(x, 45.0, 25.0), normal: -Vec3::Z, critical: true, size: None, tooth: false, attach: None };
         build_structure(&[at(40.0), at(40.0 + apart)], &m, &ResinProcess { raft: false, branch_count: 0, ..p.clone() })
     }
 
@@ -3615,7 +3833,7 @@ mod tests {
     #[test]
     fn feet_have_the_disc_and_cone_asked_for() {
         let m = high_plate();
-        let t = Target { pos: Vec3::new(45.0, 45.0, 25.0), normal: -Vec3::Z, critical: true, size: None, tooth: false };
+        let t = Target { pos: Vec3::new(45.0, 45.0, 25.0), normal: -Vec3::Z, critical: true, size: None, tooth: false, attach: None };
         // How wide the foot is at a height, seen in a cut through it.
         let wide = |p: &ResinProcess, z: f64| {
             let s = build_structure(&[t], &m, p);
@@ -3705,7 +3923,7 @@ mod tests {
     #[test]
     fn a_ball_tip_cuts_the_surface_in_a_circle_of_the_tips_size() {
         let m = high_plate();
-        let t = Target { pos: Vec3::new(45.0, 45.0, 25.0), normal: -Vec3::Z, critical: true, size: None, tooth: false };
+        let t = Target { pos: Vec3::new(45.0, 45.0, 25.0), normal: -Vec3::Z, critical: true, size: None, tooth: false, attach: None };
         let p = ResinProcess { tip_shape: TipShape::Ball, tip_diameter: 0.6, contact_depth: 0.12, support_auto_size: false, ..proc() };
         let s = build_structure(&[t], &m, &p);
         let top = s.mesh.bounds().1.z;
@@ -3728,7 +3946,7 @@ mod tests {
         assert!(volume(ResinProcess { branch_thickness: 100.0, ..proc() }) > volume(proc()));
         let ball = make_sphere(Vec3::new(45.0, 45.0, 30.0), 10.0, 64, 32);
         let slope = Vec3::new(0.7, 0.0, -0.714).normalize();
-        let t = Target { pos: Vec3::new(45.0, 45.0, 30.0) + slope * 10.0, normal: slope, critical: true, size: None, tooth: false };
+        let t = Target { pos: Vec3::new(45.0, 45.0, 30.0) + slope * 10.0, normal: slope, critical: true, size: None, tooth: false, attach: None };
         // How far the pillar stands from the tip: as far as the head leans.
         let lean = |deg: f32| {
             let s = build_structure(&[t], &ball, &ResinProcess { tip_lean: deg, raft: false, ..proc() });
@@ -3746,7 +3964,7 @@ mod tests {
         // No foot can stand on its side.
         m.append(&make_frustum(Vec3::new(40.4, 40.0, 6.9), Vec3::new(40.4, 40.0, 17.0), 2.5, 0.1, 24));
         m.append(&make_sphere(Vec3::new(40.0, 40.0, 24.0), 1.5, 24, 12));
-        let t = Target { pos: Vec3::new(40.0, 40.0, 22.5), normal: -Vec3::Z, critical: true, size: None, tooth: false };
+        let t = Target { pos: Vec3::new(40.0, 40.0, 22.5), normal: -Vec3::Z, critical: true, size: None, tooth: false, attach: None };
         let straight = build_structure(&[t], &m, &proc());
         let leaning = build_structure(&[t], &m, &ResinProcess { model_lean: 45.0, ..proc() });
         assert_eq!((straight.landed_on_model, straight.unreachable), (0, 1));
@@ -3783,7 +4001,90 @@ mod tests {
             assert_ne!(shape_key(&p), usual, "{name} is missing from shape_key");
         }
     }
+
+    /// Two slabs, 40 mm wide, with room between them for a bridge: the lower one's top at 10 mm,
+    /// the upper one's underside `gap` higher.
+    fn two_slabs(gap: f32) -> Mesh {
+        let slab = |z: f32| make_box(Vec3::new(40.0, 40.0, 4.0)).transformed(&glam::Mat4::from_translation(Vec3::new(60.0, 60.0, z)));
+        let low = slab(0.0);
+        let top = low.bounds().1.z;
+        let mut m = low.transformed(&glam::Mat4::from_translation(Vec3::Z * (10.0 - top)));
+        let high = slab(0.0);
+        let under = high.bounds().0.z;
+        m.append(&high.transformed(&glam::Mat4::from_translation(Vec3::Z * (10.0 + gap - under))));
+        m
+    }
+
+    fn bridge(from: Vec3, to: Vec3) -> SupportLink {
+        SupportLink::Bridge { from: from.into(), from_normal: [0.0, 0.0, 1.0], to: to.into(), to_normal: [0.0, 0.0, -1.0] }
+    }
+
+    #[test]
+    fn a_bridge_reaches_into_both_parts_and_a_long_one_is_thicker_in_the_middle() {
+        let p = ResinProcess { support_auto_size: false, ..proc() };
+        for (gap, wide) in [(4.0, p.pillar_diameter * p.branch_thickness / 100.0), (15.0, p.pillar_diameter)] {
+            let model = two_slabs(gap);
+            let link = bridge(Vec3::new(60.0, 60.0, 10.0), Vec3::new(60.0, 60.0, 10.0 + gap));
+            let s = build_with_links(&[], &[link], &model, &p);
+            assert!(s.loose.is_empty(), "{gap} mm");
+            let (a, b) = s.mesh.bounds();
+            assert!((a.z - (10.0 - p.contact_depth)).abs() < 0.01 && (b.z - (10.0 + gap + p.contact_depth)).abs() < 0.01, "{a:?} {b:?}");
+            assert!((b.x - a.x - wide).abs() < 0.12, "{gap} mm: {} wide, not {wide}", b.x - a.x);
+            assert_eq!(s.raft_start, s.mesh.t.len(), "nothing stands on the plate, so there is no raft");
+        }
+    }
+
+    #[test]
+    fn a_bridge_through_the_model_or_along_a_surface_is_left_out() {
+        let p = proc();
+        let model = two_slabs(10.0);
+        let through = bridge(Vec3::new(60.0, 60.0, 10.0), Vec3::new(60.0, 60.0, 24.0));
+        let flat = bridge(Vec3::new(50.0, 60.0, 10.0), Vec3::new(70.0, 60.0, 10.0));
+        let s = build_with_links(&[], &[through, flat], &model, &p);
+        assert_eq!(s.loose, vec![0, 1]);
+        assert!(s.mesh.is_empty());
+    }
+
+    #[test]
+    fn a_branch_by_hand_slides_down_its_pillar_until_it_is_steep_enough() {
+        let model = make_box(Vec3::new(40.0, 40.0, 4.0)).transformed(&glam::Mat4::from_translation(Vec3::new(60.0, 60.0, 0.0)));
+        let model = model.transformed(&glam::Mat4::from_translation(Vec3::Z * (30.0 - model.bounds().0.z)));
+        let p = ResinProcess { raft: false, bracing: Bracing::Off, support_auto_size: false, ..proc() };
+        let post = Target::from((Vec3::new(54.0, 60.0, 30.0), Vec3::NEG_Z));
+        let at = |x: f32, z: f32| Target { attach: Some(Vec3::new(54.0, 60.0, z)), ..Target::from((Vec3::new(x, 60.0, 30.0), Vec3::NEG_Z)) };
+        let s = build_structure(&[at(66.0, 26.0), post], &model, &p);
+        assert_eq!((s.pillars, s.branches, s.apart.len()), (1, 1, 0));
+        let rod = s.rods.iter().find(|r| r.kind == RodKind::Branch).unwrap();
+        assert!((rod.a.z - rod.b.z - 12.0).abs() < 0.01, "45° over 12 mm: {rod:?}");
+        // Right beside the pillar it is one short cone from the surface.
+        let s = build_structure(&[at(56.0, 27.0), post], &model, &p);
+        let rod = s.rods.iter().find(|r| r.kind == RodKind::Branch).unwrap();
+        assert_eq!(rod.a.z, 30.0);
+        assert!(rod.b.distance(Vec3::new(54.0, 60.0, 27.0)) < 0.01, "{rod:?}");
+        // With no support there any more it stands on its own.
+        let s = build_structure(&[at(66.0, 26.0)], &model, &p);
+        assert_eq!((s.pillars, s.branches), (1, 0));
+    }
+
+    #[test]
+    fn braces_and_kickstands_by_hand_hold_on_to_supports_only() {
+        let model = make_box(Vec3::new(40.0, 40.0, 4.0)).transformed(&glam::Mat4::from_translation(Vec3::new(60.0, 60.0, 0.0)));
+        let model = model.transformed(&glam::Mat4::from_translation(Vec3::Z * (30.0 - model.bounds().0.z)));
+        let p = ResinProcess { bracing: Bracing::Off, support_auto_size: false, ..proc() };
+        let posts = [50.0, 70.0].map(|x| Target::from((Vec3::new(x, 60.0, 30.0), Vec3::NEG_Z)));
+        let brace = SupportLink::Brace { from: [51.0, 60.0, 5.0], to: [69.0, 60.0, 22.0] };
+        let same = SupportLink::Brace { from: [50.0, 60.0, 5.0], to: [50.0, 60.0, 22.0] };
+        let nowhere = SupportLink::Brace { from: [50.0, 60.0, 5.0], to: [60.0, 60.0, 22.0] };
+        let prop = SupportLink::Kickstand { at: [70.6, 60.0, 12.0] };
+        let plain = build_structure(&posts, &model, &p);
+        let s = build_with_links(&posts, &[brace, same, nowhere, prop], &model, &p);
+        assert_eq!(s.loose, vec![1, 2]);
+        assert_eq!((s.braces, s.kickstands), (1, 1));
+        let rod = s.rods.iter().find(|r| r.link == Some(0)).unwrap();
+        assert!(rod.a.distance(Vec3::new(50.0, 60.0, 5.0)) < 0.01 && rod.b.distance(Vec3::new(70.0, 60.0, 22.0)) < 0.01, "on the pillars' middle: {rod:?}");
+        let strut = s.rods.iter().find(|r| r.link == Some(3)).unwrap();
+        assert!(((strut.b.x - 70.0) - (strut.a.z - strut.b.z)).abs() < 0.01, "45° away from the pillar: {strut:?}");
+        assert!(s.mesh.bounds().1.x > plain.mesh.bounds().1.x + 5.0, "the raft reaches under the strut's foot");
+        assert!(s.rods.iter().filter(|r| r.link.is_none()).count() == plain.rods.len());
+    }
 }
-
-
-

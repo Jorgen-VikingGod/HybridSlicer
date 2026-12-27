@@ -21,6 +21,7 @@ mod patterns;
 mod plugins;
 mod preview;
 mod settings;
+mod joins;
 mod strengths;
 pub mod theme;
 mod top;
@@ -253,6 +254,12 @@ pub struct SupportCache {
     /// Every touch point no support could be built for, held or not.
     pub failed_at: Vec<Vec3>,
     pub skipped: usize,
+    /// The straight pieces of the supports, for clicking on them.
+    pub rods: Arc<Vec<crate::resin::links::Rod>>,
+    /// Which of the object's links couldn't be built.
+    pub loose: Vec<usize>,
+    /// Touch points that couldn't branch from the support chosen for them, on the plate.
+    pub apart: Vec<Vec3>,
 }
 
 /// The parts of one object that start in mid-air, kept relative to its
@@ -415,6 +422,11 @@ pub struct App {
     /// What the last profile import could not carry over, shown until closed.
     pub import_notes: Option<Vec<String>>,
     /// The small window about one of the person's own support strengths.
+    /// What a click with the support tool places, the first end of one that needs two, and
+    /// what the pointer is on while placing such a one.
+    pub support_kind: joins::SupportKind,
+    pub join_from: Option<joins::JoinEnd>,
+    pub join_hover: Option<joins::JoinEnd>,
     pub strength_ask: Option<strengths::StrengthAsk>,
     /// The name of the own strength chosen last, still meant after a setting of it changed.
     pub strength_used: Option<String>,
@@ -676,6 +688,9 @@ impl App {
             settings_tab: 0,
             show_printer: false,
             import_notes: None,
+            support_kind: Default::default(),
+            join_from: None,
+            join_hover: None,
             strength_ask: None,
             strength_used: None,
             show_material: false,
@@ -1168,6 +1183,16 @@ impl eframe::App for App {
             if cancelled {
                 self.tool = Tool::Move;
             }
+        }
+        // It also drops a brace or bridge whose second end is still awaited.
+        if self.join_from.is_some() && self.capturing.is_none() {
+            craft_ui::runtime::keys::with_window_intents(&ctx, false, |intents| {
+                let cancelled = intents.take(craft_ui::runtime::keys::Intent::Cancel);
+                if cancelled {
+                    self.join_from = None;
+                }
+                cancelled
+            });
         }
         self.follow_plugin_tool(&ctx);
         self.follow_support_preview(&ctx);
