@@ -130,7 +130,9 @@ Craft apps.
 <summary><b>Resin (MSLA)</b></summary>
 
 - Automatic supports with thin, shallow tips that snap off cleanly, kept clear of the model along their whole
-  length, with branches, cross-bracing and a raft, plus hand-placed supports
+  length, with branches, cross-bracing and a raft
+- Supports placed by hand, joined with branches, bridges, braces and kickstands, and support strengths of your
+  own to save and share
 - A check that warns about any part that would start in mid-air
 - Hollowing with chosen wall thickness and an optional inner lattice, plus drain holes placed at the lowest
   point or by hand: round, oval or funnel-shaped, as deep as you set them
@@ -210,7 +212,7 @@ once with `sudo sed -i 's#github.io/HybridSliceCraft#github.io/HybridSlicer#' /e
 The Flatpak file installs with:
 
 ```bash
-flatpak install --user HybridSlicer-0.36.1-x86_64.flatpak
+flatpak install --user HybridSlicer-0.37.0-x86_64.flatpak
 ```
 
 **Updates.** At start the program asks GitHub once for the newest release (nothing else is sent; *Help ›
