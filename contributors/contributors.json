@@ -2,21 +2,21 @@
   "schema": 1,
   "repo": "Jorgen-VikingGod/HybridSlicer",
   "branch": "main",
-  "head": "dea0a903c156852df94c1fe0f69fe94354e2777b",
-  "head_date": "2026-12-26T09:34:11+01:00",
-  "commits": 359,
+  "head": "00821d685be15467af3669e2e1fe7e6aa6a078bc",
+  "head_date": "2026-12-27T19:29:02+01:00",
+  "commits": 364,
   "unattributed_commits": 0,
   "contributors": [
     {
       "login": "Jorgen-VikingGod",
-      "prs": 228,
-      "commits": 338,
-      "lines_added": 102571,
-      "lines_deleted": 9072,
+      "prs": 232,
+      "commits": 343,
+      "lines_added": 105161,
+      "lines_deleted": 9525,
       "binary_added": 68,
       "binary_deleted": 1,
       "first_commit": "2026-11-02T16:59:07Z",
-      "last_commit": "2026-12-25T18:36:47Z",
+      "last_commit": "2026-12-27T17:33:01Z",
       "real_name": "Jürgen Könnemann",
       "display_name": "Jorgen-VikingGod"
     },
@@ -71,6 +71,14 @@
       "commits": 8,
       "lines_added": 2264,
       "lines_deleted": 388
+    },
+    {
+      "company": "Anthropic",
+      "model": "Claude Opus",
+      "version": "5.6",
+      "commits": 5,
+      "lines_added": 2590,
+      "lines_deleted": 453
     }
   ]
 }

@@ -67,6 +67,12 @@
     <display_length compare="ge">1000</display_length>
   </requires>
   <releases>
+    <release version="0.37.0" date="2026-12-27">
+      <description>
+        <p>Resin supports can be joined by hand with branches, bridges, braces and kickstands. Tips, pillars, feet, cross-bracing and rafts have many more settings, there are two new raft types, and your own support strengths can be saved, shared and picked beside Light, Medium and Heavy. Printer instructions for the same model and settings are exactly the same as in 0.36.1.</p>
+      </description>
+      <url>https://github.com/Jorgen-VikingGod/HybridSlicer/releases/tag/v0.37.0</url>
+    </release>
     <release version="0.36.1" date="2026-12-26">
       <description>
         <p>Start, end and layer scripts brought over from OrcaSlicer, Bambu Studio and PrusaSlicer have their placeholders, sums and if blocks filled in, so the printer no longer stops on a line it can't read. A line with a placeholder HybridSlicer doesn't know becomes a comment, and the slice warns about it. Printer instructions change only for scripts with placeholders that weren't filled in before.</p>
