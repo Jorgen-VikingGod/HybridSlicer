@@ -366,6 +366,7 @@ impl App {
             Tool::Scale => "Drag a handle to resize the selected model.",
             Tool::LayFlat => "Click a surface: the model turns so that surface sits flat on the plate.",
             Tool::Cut => "Choose the direction and position, then cut the selected models in two.",
+            Tool::SupportPoint if self.support_kind != super::joins::SupportKind::Support || self.join_from.is_some() => self.join_hint(),
             Tool::SupportPoint => "Click the model to add a support. Shift-click a support to remove it.",
             Tool::DrainHole => "Click the model to add a drain hole. Shift-click a hole to remove it.",
             Tool::Measure => "Click two points to measure the distance between them.",

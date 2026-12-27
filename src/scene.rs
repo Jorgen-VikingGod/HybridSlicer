@@ -3,6 +3,7 @@
 
 use crate::fdm::ZChange;
 use crate::mesh::{make_frustum, Mesh, MeshReport};
+use crate::resin::links::SupportLink;
 use crate::resin::supports::SupportPoint;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -145,6 +146,8 @@ pub struct PlateObject {
     pub marks: Option<Arc<Vec<u8>>>,
     // Resin.
     pub support_points: Vec<SupportPoint>,
+    /// Bridges, braces and kickstands placed by hand.
+    pub support_links: Vec<SupportLink>,
     pub cavity: Option<Arc<Mesh>>,
     /// With an open face: the cut through that face, in the same coordinates as `cavity`.
     pub opening: Option<Arc<Mesh>>,
@@ -192,6 +195,7 @@ impl PlateObject {
             paint_values: Vec::new(),
             marks: None,
             support_points: Vec::new(),
+            support_links: Vec::new(),
             cavity: None,
             opening: None,
             cavity_id: 0,
@@ -350,6 +354,10 @@ impl PlateObject {
         for sp in &mut self.support_points {
             sp.pos = g.transform_point3(Vec3::from(sp.pos)).to_array();
             sp.normal = normals.transform_vector3(Vec3::from(sp.normal)).normalize_or_zero().to_array();
+            sp.attach = sp.attach.map(|a| g.transform_point3(Vec3::from(a)).to_array());
+        }
+        for l in &mut self.support_links {
+            *l = l.moved(|p| g.transform_point3(p), |n| normals.transform_vector3(n));
         }
         for h in &mut self.holes {
             h.pos = g.transform_point3(Vec3::from(h.pos)).to_array();
@@ -450,8 +458,22 @@ impl PlateObject {
                 critical: p.critical || p.manual,
                 size: p.size,
                 tooth: p.tooth,
+                attach: p.attach.map(|a| m.transform_point3(Vec3::from(a))),
             })
             .collect()
+    }
+
+    /// Bridges, braces and kickstands moved to printing position.
+    pub fn world_links(&self) -> Vec<SupportLink> {
+        let m = self.matrix();
+        let nm = m.inverse().transpose();
+        self.support_links.iter().map(|l| l.moved(|p| m.transform_point3(p), |n| nm.transform_vector3(n))).collect()
+    }
+
+    /// Take all supports off, those placed by hand included.
+    pub fn clear_supports(&mut self) {
+        self.support_points.clear();
+        self.support_links.clear();
     }
 }
 
@@ -1103,7 +1125,10 @@ mod tests {
             o.scale = Vec3::new(1.0, 1.5, 0.8);
             let before = o.world_mesh();
             let vol = before.volume();
-            o.support_points.push(SupportPoint { pos: [1.0, 2.0, -2.0], normal: [0.0, 0.0, -1.0], manual: true, critical: false, size: None, tooth: false });
+            o.support_points.push(SupportPoint { pos: [1.0, 2.0, -2.0], normal: [0.0, 0.0, -1.0], manual: true, critical: false, size: None, tooth: false, attach: None });
+            o.support_points[0].attach = Some([3.0, 0.0, -4.0]);
+            o.support_links.push(SupportLink::Kickstand { at: [3.0, 0.0, -4.0] });
+            let hold = o.matrix().transform_point3(Vec3::new(3.0, 0.0, -4.0));
             let (p0, n0) = (o.matrix().transform_point3(Vec3::new(1.0, 2.0, -2.0)), o.matrix().inverse().transpose().transform_vector3(Vec3::NEG_Z).normalize());
             o.mirror(axis);
             let after = o.world_mesh();
@@ -1122,6 +1147,11 @@ mod tests {
             let mut dp = p0 - o.pos;
             dp[axis] = -dp[axis];
             assert!(p1.distance(o.pos + dp) < 1e-3);
+            // So did the spot it branches from, and the kickstand.
+            let mut dh = hold - o.pos;
+            dh[axis] = -dh[axis];
+            assert!(o.world_points()[0].attach.unwrap().distance(o.pos + dh) < 1e-3);
+            assert!(o.world_links()[0].marks()[0].distance(o.pos + dh) < 1e-3);
             let n1 = o.matrix().inverse().transpose().transform_vector3(Vec3::from(o.support_points[0].normal)).normalize();
             let mut dn = n0;
             dn[axis] = -dn[axis];

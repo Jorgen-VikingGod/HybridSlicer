@@ -346,7 +346,7 @@ impl App {
         for o in self.plate_mut().objects.iter_mut().filter(|o| sel.contains(&o.id)) {
             o.rot = auto_orient(o, goal);
             o.drop_to_plate(if resin { lift } else { 0.0 });
-            o.support_points.clear();
+            o.clear_supports();
         }
     }
 
@@ -393,6 +393,7 @@ impl App {
         let marked = chosen.iter().any(|o| o.marks.is_some());
         let (mut paint, mut marks) = (Vec::new(), Vec::new());
         let mut points = Vec::new();
+        let mut links = Vec::new();
         let mut holes = Vec::new();
         for o in &chosen {
             let n = o.mesh.t.len();
@@ -408,8 +409,9 @@ impl App {
                 marks.extend(per_face(&o.marks));
             }
             for (p, w) in o.support_points.iter().zip(o.world_points()) {
-                points.push(crate::resin::supports::SupportPoint { pos: w.pos.into(), normal: w.normal.into(), ..*p });
+                points.push(crate::resin::supports::SupportPoint { pos: w.pos.into(), normal: w.normal.into(), attach: w.attach.map(Into::into), ..*p });
             }
+            links.extend(o.world_links());
             let m = o.matrix();
             for h in &o.holes {
                 let normal = m.transform_vector3(Vec3::from(h.normal)).normalize_or_zero();
@@ -435,6 +437,7 @@ impl App {
         }
         merged.refresh_paint();
         merged.support_points = points;
+        merged.support_links = links;
         merged.holes = holes;
         self.push_undo();
         let plate = self.plate_mut();
@@ -684,15 +687,17 @@ impl App {
         // Supports that keep their own sizes rebuild when those change.
         let kept: f32 = o.support_points.iter().filter_map(|s| s.size).map(|z| z.tip_diameter + z.contact_depth * 3.0 + z.pillar_diameter * 7.0 + z.base_diameter * 11.0).sum();
         format!(
-            "{:?}{:?}{:?}{:?}|{}|{}|{:?}{:?}",
+            "{:?}{:?}{:?}{:?}|{}|{}|{}|{:?}{:?}|{}",
             o.mesh_id,
             o.pos,
             o.rot,
             o.scale,
             o.support_points.iter().map(|s| s.pos[0] + s.pos[1] * 3.0 + s.pos[2] * 7.0).sum::<f32>(),
             kept,
-            (o.support_points.len(), p.tip_diameter, p.tip_length, p.pillar_diameter, p.base_diameter, p.branch_merge, p.bracing, p.raft, p.raft_height, p.raft_margin),
-            (p.raft_chamfer, p.raft_vents, p.raft_vent_width, p.raft_vent_pitch, p.support_auto_size, p.raft_type, p.raft_wall_height),
+            o.support_points.len(),
+            o.support_points.iter().filter_map(|s| s.attach).collect::<Vec<_>>(),
+            o.support_links,
+            supports::shape_key(p),
         )
     }
 
@@ -703,7 +708,7 @@ impl App {
         }
         let objects: Vec<PlateObject> = self.plate().objects.clone();
         for o in objects {
-            if o.support_points.is_empty() {
+            if o.support_points.is_empty() && o.support_links.is_empty() {
                 self.supports.remove(&o.id);
                 continue;
             }
@@ -713,7 +718,7 @@ impl App {
             }
             let world = o.world_mesh();
             let points = o.world_points();
-            let s = supports::build_structure(&points, &world, &self.resin_process);
+            let s = supports::build_with_links(&points, &o.world_links(), &world, &self.resin_process);
             let failed_at = s.unreachable_at;
             let unreachable_at = still_unheld(&failed_at, &points.iter().map(|t| t.pos).collect::<Vec<_>>());
             self.supports.insert(
@@ -731,6 +736,9 @@ impl App {
                     unreachable_at,
                     failed_at,
                     skipped: s.skipped,
+                    rods: Arc::new(s.rods),
+                    loose: s.loose,
+                    apart: s.apart,
                 },
             );
         }
@@ -882,6 +890,7 @@ impl App {
                         critical: t.critical,
                         size: None,
                         tooth: false,
+                        attach: None,
                     });
                     added += 1;
                 }
@@ -921,6 +930,7 @@ impl App {
             critical: t.critical,
             size: None,
             tooth: t.tooth,
+            attach: None,
         }));
         self.support_placed_with.insert(id, supports::placement_key(&process));
         points.len()
@@ -998,7 +1008,7 @@ impl App {
         for o in &self.plate().objects {
             h = hash_text(
                 &format!(
-                    "{} {:?} {:?} {:?} {} {:?} {} {:?} {:?} {:?} {} {:?} {} {} {:?} {:?}",
+                    "{} {:?} {:?} {:?} {} {:?} {} {:?} {:?} {:?} {:?} {:?} {} {} {:?} {:?}",
                     o.mesh_id,
                     o.pos,
                     o.rot,
@@ -1018,7 +1028,7 @@ impl App {
                     o.infill,
                     o.walls,
                     (o.brim, o.pressure_advance),
-                    o.support_points.len(),
+                    (o.support_points.len(), &o.support_links),
                     o.holes,
                     o.cavity_id,
                     o.paint_id,

@@ -746,10 +746,11 @@ pub fn slice_resin(state: &mut State, args: &Value) -> Result<Output, String> {
                     critical: t.critical,
                     size: None,
                     tooth: t.tooth,
+                    attach: None,
                 })
                 .collect();
             support_count += o.support_points.len();
-            let s = supports::build_structure(&o.world_points(), &world, &process);
+            let s = supports::build_with_links(&o.world_points(), &o.world_links(), &world, &process);
             solid.append(&s.mesh);
         }
         solid.append(&o.world_mesh());

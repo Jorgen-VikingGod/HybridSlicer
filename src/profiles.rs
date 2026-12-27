@@ -1661,15 +1661,71 @@ pub enum RaftType {
     Lines,
     /// A slab with a low wall on its rim, broken by gaps for the resin to drain.
     Wall,
+    /// The bars of `Lines` with the wall of `Wall`.
+    LinesWall,
+    /// Only the wall, standing on the plate around the feet, with nothing under them.
+    WallOnly,
 }
 
 impl RaftType {
-    pub const ALL: [RaftType; 3] = [RaftType::Solid, RaftType::Lines, RaftType::Wall];
+    pub const ALL: [RaftType; 5] = [RaftType::Solid, RaftType::Lines, RaftType::Wall, RaftType::LinesWall, RaftType::WallOnly];
     pub fn label(self) -> &'static str {
         match self {
             RaftType::Solid => "Solid",
             RaftType::Lines => "Lines",
             RaftType::Wall => "Wall with gaps",
+            RaftType::LinesWall => "Lines with a wall",
+            RaftType::WallOnly => "Only a wall",
+        }
+    }
+    /// Whether its bottom is bars rather than one slab.
+    pub fn has_lines(self) -> bool {
+        matches!(self, RaftType::Lines | RaftType::LinesWall)
+    }
+    pub fn has_wall(self) -> bool {
+        matches!(self, RaftType::Wall | RaftType::LinesWall | RaftType::WallOnly)
+    }
+}
+
+/// The end of a resin support that touches the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum TipShape {
+    /// Flat, sunk into the surface by the contact depth.
+    #[default]
+    Cone,
+    /// A small ball: the spot it leaves is the same size however the support leans.
+    Ball,
+}
+
+impl TipShape {
+    pub const ALL: [TipShape; 2] = [TipShape::Cone, TipShape::Ball];
+    pub fn label(self) -> &'static str {
+        match self {
+            TipShape::Cone => "Cone",
+            TipShape::Ball => "Ball",
+        }
+    }
+}
+
+/// How the braces between two pillars run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum BracePattern {
+    /// Up from one pillar to the other and back again.
+    #[default]
+    Zigzag,
+    /// All leaning the same way.
+    Single,
+    /// Two at each height, crossing like an X.
+    Cross,
+}
+
+impl BracePattern {
+    pub const ALL: [BracePattern; 3] = [BracePattern::Zigzag, BracePattern::Single, BracePattern::Cross];
+    pub fn label(self) -> &'static str {
+        match self {
+            BracePattern::Zigzag => "Zigzag",
+            BracePattern::Single => "One way",
+            BracePattern::Cross => "Crossed",
         }
     }
 }
@@ -1791,6 +1847,11 @@ pub struct ResinProcess {
     pub support_coverage: f32,
     /// Percent more tips under large flat undersides, which pull on the film.
     pub support_flat_extra: f32,
+    /// Percent more room between tips on a slope that nearly holds itself.
+    pub support_slope_extra: f32,
+    /// Undersides smaller than this, in mm², get no supports. A part that starts in mid-air
+    /// is always held. 0 holds them all.
+    pub support_min_area: f32,
     /// Tips in the small ring around the lowest point of a part that starts in
     /// mid-air; 0 holds it with one tip only.
     pub island_ring_count: u32,
@@ -1801,15 +1862,55 @@ pub struct ResinProcess {
     pub stabilizer_height: f32,
     /// Thicker supports for tall, large or heavy models; the sizes set stay the smallest.
     pub support_auto_size: bool,
+    /// The most `support_auto_size` makes them thicker, as a factor.
+    pub support_max_growth: f32,
+    pub tip_shape: TipShape,
+    /// Widest a tip may be under a thin part, in percent of the part's width.
+    pub tip_fit: f32,
+    /// Furthest a head may lean away from straight down, in degrees.
+    pub tip_lean: f32,
     pub branch_merge: f32,
+    /// Most branches one pillar takes.
+    pub branch_count: u32,
+    /// Furthest a branch may lean away from straight down, in degrees.
+    pub branch_lean: f32,
+    /// Thickness of branches and necks, in percent of the pillar.
+    pub branch_thickness: f32,
+    /// A flat disc under each foot.
+    pub base_disc: f32,
+    /// Height over which a foot narrows from the base diameter to the pillar.
+    pub base_cone: f32,
+    /// Give pillars their feet on a raft too, not only on the bare plate.
+    pub base_on_raft: bool,
     /// Allow supports to stand on the model when nothing else can hold a part.
     pub supports_on_model: bool,
+    /// How far such a support may lean to find a spot to stand on, in degrees. 0 is straight down only.
+    pub model_lean: f32,
     #[serde(alias = "brace")]
     pub bracing: Bracing,
+    pub brace_pattern: BracePattern,
+    /// 0 follows the pillars' thickness.
+    pub brace_diameter: f32,
+    /// Height of the lowest brace above the foot.
+    pub brace_start: f32,
+    /// Free height between one brace and the next. 0 puts one right after another.
+    pub brace_gap: f32,
+    /// Furthest apart two pillars may stand to be braced together.
+    pub brace_reach: f32,
+    /// Pillars at least this tall are braced.
+    pub brace_from: f32,
     pub raft: bool,
     pub raft_type: RaftType,
     /// Height of the wall on a raft of type wall, above the raft.
     pub raft_wall_height: f32,
+    pub raft_wall_thickness: f32,
+    /// Width of the gaps in that wall. 0 makes them as wide as a vent hole.
+    pub raft_wall_gap: f32,
+    /// How far apart those gaps are, along the raft's edge.
+    pub raft_wall_gap_every: f32,
+    /// Width of a bar in a raft of lines, and its height. 0 is as high as the raft.
+    pub raft_line_width: f32,
+    pub raft_line_height: f32,
     /// Lift each model to a height that suits its size when supports are added.
     pub auto_lift: bool,
     pub raft_height: f32,
@@ -1978,6 +2079,87 @@ impl SupportPreset {
     }
 }
 
+/// The settings a strength of the person's own keeps: everything about placing supports and
+/// their shape, but not the raft or the lift, which the ready-made strengths leave alone too.
+const STRENGTH_FIELDS: [&str; 36] = [
+    "tip_diameter", "contact_depth", "tip_length", "pillar_diameter", "base_diameter", "support_angle", "support_spacing", "support_coverage",
+    "support_flat_extra", "support_slope_extra", "support_min_area", "island_ring_count", "island_ring_radius", "stabilizers", "stabilizer_height",
+    "support_auto_size", "support_max_growth", "tip_shape", "tip_fit", "tip_lean", "branch_merge", "branch_count", "branch_lean", "branch_thickness",
+    "base_disc", "base_cone", "base_on_raft", "supports_on_model", "model_lean", "bracing", "brace_pattern", "brace_diameter", "brace_start", "brace_gap",
+    "brace_reach", "brace_from",
+];
+
+/// Support settings the person saved under a name, offered beside Light, Medium and Heavy.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SupportStrength {
+    #[serde(default)]
+    pub name: String,
+    /// Values by setting name. Ones this version doesn't know stay in here, so a strength
+    /// from a newer version loses nothing by passing through this one.
+    #[serde(default)]
+    pub settings: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What a strength looks like as a file of its own.
+#[derive(Serialize, Deserialize)]
+struct StrengthFile {
+    kind: String,
+    version: u32,
+    strength: SupportStrength,
+}
+
+const STRENGTH_KIND: &str = "hybridslicer-support-strength";
+
+impl SupportStrength {
+    pub fn of(name: impl Into<String>, p: &ResinProcess) -> Self {
+        let mut settings = serde_json::Map::new();
+        // Through text, which writes 0.35 as 0.35; a plain conversion gives 0.3499999940395355.
+        if let Some(serde_json::Value::Object(all)) = serde_json::to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+            settings.extend(all.into_iter().filter(|(k, _)| STRENGTH_FIELDS.contains(&k.as_str())));
+        }
+        SupportStrength { name: name.into(), settings }
+    }
+
+    /// The process with this strength's settings in it. A value that doesn't fit its setting
+    /// leaves the process as it was.
+    fn applied(&self, p: &ResinProcess) -> Option<ResinProcess> {
+        let serde_json::Value::Object(mut all) = serde_json::to_value(p).ok()? else { return None };
+        all.extend(self.settings.iter().filter(|(k, _)| STRENGTH_FIELDS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())));
+        serde_json::from_value(serde_json::Value::Object(all)).ok()
+    }
+
+    pub fn apply(&self, p: &mut ResinProcess) {
+        if let Some(q) = self.applied(p) {
+            *p = q;
+        }
+    }
+
+    /// Whether the process has exactly this strength's settings.
+    pub fn matches(&self, p: &ResinProcess) -> bool {
+        let now = Self::of("", p).settings;
+        self.applied(p).is_some_and(|q| Self::of("", &q).settings == now)
+    }
+
+    pub fn to_file(&self) -> Result<String, String> {
+        let file = StrengthFile { kind: STRENGTH_KIND.into(), version: 1, strength: self.clone() };
+        serde_json::to_string_pretty(&file).map_err(|e| e.to_string())
+    }
+
+    pub fn from_file(text: &str) -> Result<Self, String> {
+        let file: StrengthFile = serde_json::from_str(text).map_err(|_| "This is not a support strength file.".to_string())?;
+        if file.kind != STRENGTH_KIND {
+            return Err("This is not a support strength file.".into());
+        }
+        if file.version != 1 {
+            return Err("This strength was saved by a newer version of HybridSlicer.".into());
+        }
+        if file.strength.name.trim().is_empty() || file.strength.applied(&ResinProcess::default()).is_none() {
+            return Err("This strength file is damaged.".into());
+        }
+        Ok(file.strength)
+    }
+}
+
 impl Default for ResinProcess {
     fn default() -> Self {
         Self {
@@ -2021,17 +2203,41 @@ impl Default for ResinProcess {
             support_spacing: 4.0,
             support_coverage: 97.0,
             support_flat_extra: 50.0,
+            support_slope_extra: 90.0,
+            support_min_area: 0.0,
             island_ring_count: 4,
             island_ring_radius: 1.2,
             stabilizers: true,
             stabilizer_height: 10.0,
             support_auto_size: true,
+            support_max_growth: 1.6,
+            tip_shape: TipShape::Cone,
+            tip_fit: 80.0,
+            tip_lean: 45.0,
             branch_merge: 8.0,
+            branch_count: 5,
+            branch_lean: 45.0,
+            branch_thickness: 60.0,
+            base_disc: 0.0,
+            base_cone: 0.8,
+            base_on_raft: false,
             supports_on_model: true,
+            model_lean: 0.0,
             bracing: Bracing::Light,
+            brace_pattern: BracePattern::Zigzag,
+            brace_diameter: 0.0,
+            brace_start: 4.0,
+            brace_gap: 0.0,
+            brace_reach: 18.0,
+            brace_from: 10.0,
             raft: true,
             raft_type: RaftType::Solid,
             raft_wall_height: 2.0,
+            raft_wall_thickness: 1.2,
+            raft_wall_gap: 0.0,
+            raft_wall_gap_every: 10.0,
+            raft_line_width: 1.5,
+            raft_line_height: 0.0,
             auto_lift: false,
             raft_height: 1.0,
             raft_margin: 2.5,
@@ -2125,6 +2331,9 @@ pub struct Catalogue {
     pub resin_printers: Vec<ResinPrinter>,
     pub resins: Vec<ResinMaterial>,
     pub resin_processes: Vec<ResinProcess>,
+    /// Support strengths the person saved.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub support_strengths: Vec<SupportStrength>,
     /// Presets the person chose not to see in the lists, as "kind|name".
     pub hidden: Vec<String>,
 }
@@ -2145,6 +2354,19 @@ impl Catalogue {
         if hide {
             self.hidden.push(key);
         }
+    }
+
+    /// A name for a strength that no other has yet, built-in ones included: "Minis", "Minis (2)", ...
+    /// `but` is the strength being renamed, which may keep its own.
+    pub fn free_strength_name(&self, wanted: &str, but: Option<usize>) -> String {
+        let taken = |n: &str| {
+            SupportPreset::ALL.iter().any(|k| k.label().eq_ignore_ascii_case(n)) || self.support_strengths.iter().enumerate().any(|(i, s)| Some(i) != but && s.name.eq_ignore_ascii_case(n))
+        };
+        let wanted = wanted.trim();
+        if !taken(wanted) {
+            return wanted.to_string();
+        }
+        (2..).map(|k| format!("{wanted} ({k})")).find(|n| !taken(n)).unwrap_or_else(|| wanted.to_string())
     }
 
     /// For each name, whether it belongs in a list: not hidden, or the one in use.
@@ -2357,6 +2579,7 @@ impl Catalogue {
             resin_printers,
             resins,
             resin_processes,
+            support_strengths: Vec::new(),
             hidden: Vec::new(),
         }
     }
@@ -2371,6 +2594,7 @@ impl Catalogue {
                 merge(&mut cat.resin_printers, user.resin_printers, |p| p.name.clone());
                 merge(&mut cat.resins, user.resins, |p| p.name.clone());
                 merge(&mut cat.resin_processes, user.resin_processes, |p| p.name.clone());
+                cat.support_strengths = user.support_strengths;
                 cat.hidden = user.hidden;
             }
         }
@@ -2387,6 +2611,7 @@ impl Catalogue {
             resin_printers: custom(&self.resin_printers, &base.resin_printers, |p| p.name.clone()),
             resins: custom(&self.resins, &base.resins, |p| p.name.clone()),
             resin_processes: custom(&self.resin_processes, &base.resin_processes, |p| p.name.clone()),
+            support_strengths: self.support_strengths.clone(),
             hidden: self.hidden.clone(),
         };
         let text = serde_json::to_string_pretty(&keep).map_err(|e| e.to_string())?;
@@ -2824,5 +3049,34 @@ mod rename_tests {
         assert!(old.join("config.toml").exists(), "the old folder stays");
         assert!(!root.join("hybridslicer.copying").exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_support_strength_survives_its_file_and_keeps_to_its_own_settings() {
+        use super::*;
+        let mine = ResinProcess { tip_diameter: 0.45, brace_pattern: BracePattern::Cross, base_disc: 0.7, raft: false, layer_height: 0.03, ..Default::default() };
+        let mut s = SupportStrength::of("Minis", &mine);
+        assert_eq!(s.settings.len(), STRENGTH_FIELDS.len(), "every name in the list is a setting");
+        s.settings.insert("from_the_future".into(), 7.into());
+        let back = SupportStrength::from_file(&s.to_file().unwrap()).unwrap();
+        assert_eq!(back, s, "nothing is lost, not even a setting this version doesn't know");
+        let mut p = ResinProcess::default();
+        back.apply(&mut p);
+        assert!(back.matches(&p) && back.matches(&mine));
+        assert_eq!((p.tip_diameter, p.brace_pattern, p.base_disc), (0.45, BracePattern::Cross, 0.7));
+        assert!(p.raft && p.layer_height == 0.05, "the raft and the layers are left alone");
+        // Other files are refused.
+        let text = s.to_file().unwrap();
+        assert!(SupportStrength::from_file("{}").is_err());
+        assert!(SupportStrength::from_file(&text.replace("\"version\": 1", "\"version\": 2")).is_err());
+        assert!(SupportStrength::from_file(&text.replace("\"Cross\"", "\"Knitted\"")).is_err());
+    }
+
+    #[test]
+    fn processes_saved_before_the_new_support_settings_load_with_todays_values() {
+        use super::*;
+        let old: ResinProcess = serde_json::from_str(r#"{"name": "Old", "raft_type": "Wall", "brace": true, "tip_diameter": 0.4}"#).unwrap();
+        assert_eq!((old.raft_type, old.bracing, old.tip_diameter), (RaftType::Wall, Bracing::Light, 0.4));
+        assert_eq!((old.branch_count, old.branch_lean, old.base_cone, old.brace_reach, old.raft_wall_thickness), (5, 45.0, 0.8, 18.0, 1.2));
     }
 }

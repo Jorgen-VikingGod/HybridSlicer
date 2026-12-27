@@ -3,6 +3,7 @@
 
 use crate::mesh::{parse_stl, Mesh};
 use crate::profiles::{FdmPrinter, FdmProcess, Filament, HostKind, ResinMaterial, ResinPrinter, ResinProcess};
+use crate::resin::links::SupportLink;
 use crate::resin::supports::SupportPoint;
 use crate::scene::{DrainHole, Plate, PlateObject};
 use glam::{Quat, Vec3};
@@ -53,6 +54,8 @@ struct SavedObject {
     parts: Vec<crate::profiles::ModifierPart>,
     visible: bool,
     support_points: Vec<SupportPoint>,
+    #[serde(default)]
+    support_links: Vec<SupportLink>,
     holes: Vec<DrainHole>,
     /// Name of the file holding one paint number per triangle, if painted.
     paint_file: Option<String>,
@@ -143,6 +146,7 @@ fn write_project(file: &mut std::fs::File, plates: &[Plate], s: &ProjectSettings
                 parts: o.parts.clone(),
                 visible: o.visible,
                 support_points: o.support_points.clone(),
+                support_links: o.support_links.clone(),
                 holes: o.holes.clone(),
                 paint_file,
                 paint_depth: Some(o.paint_depth),
@@ -230,6 +234,7 @@ pub fn load(path: &Path) -> Result<(Vec<Plate>, ProjectSettings), String> {
             o.parts = s.parts;
             o.visible = s.visible;
             o.support_points = s.support_points;
+            o.support_links = s.support_links;
             o.holes = s.holes;
             o.plugin_data = s.plugin_data;
             if let Some(d) = s.paint_depth.filter(|d| *d > 0.0) {
@@ -378,6 +383,12 @@ mod tests {
         let tris_before = o.mesh.t.len();
         assert!(painted_before > 0);
         o.pos = Vec3::new(10.0, 20.0, 3.5);
+        o.support_points.push(SupportPoint { pos: [1.0, 0.0, -3.5], normal: [0.0, 0.0, -1.0], manual: true, critical: true, size: None, tooth: false, attach: Some([2.0, 0.0, -8.0]) });
+        o.support_links = vec![
+            SupportLink::Bridge { from: [0.0; 3], from_normal: [0.0, 0.0, 1.0], to: [0.0, 0.0, 4.0], to_normal: [0.0, 0.0, -1.0] },
+            SupportLink::Brace { from: [1.0, 0.0, -5.0], to: [2.0, 0.0, -8.0] },
+            SupportLink::Kickstand { at: [2.0, 0.0, -8.0] },
+        ];
         o.rot = Quat::from_rotation_z(0.5);
         o.scale = Vec3::splat(2.0);
         o.extruder = 1;
@@ -428,6 +439,8 @@ mod tests {
             crate::fdm::LayerAction { z: 6.0, kind: crate::fdm::LayerActionKind::Gcode("M117 hi".into()) },
         ]);
         assert_eq!(back.holes.len(), 1);
+        assert_eq!(back.support_points, plates[0].objects[0].support_points);
+        assert_eq!(back.support_links, plates[0].objects[0].support_links);
         assert_eq!(back.plugin_data["org.test.fins"]["drawn"][0][2], 3);
         assert_eq!(back.mesh.t.len(), tris_before);
         let painted_after = back.paint.as_ref().map(|p| p.iter().filter(|v| **v == 2).count()).unwrap_or(0);

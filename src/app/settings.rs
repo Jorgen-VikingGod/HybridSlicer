@@ -395,6 +395,10 @@ impl App {
         if self.resin() {
             let base = self.resin_process_base.clone();
             for tab in 0..4 {
+                if tab == 2 && !searching && tab == self.settings_tab {
+                    ui.add_space(4.0);
+                    self.strength_row(ui, ui_dim());
+                }
                 if searching || tab == self.settings_tab {
                     resin_tab(ui, &mut rows, tab, &mut self.resin_process, &base);
                 }
@@ -1263,17 +1267,6 @@ fn resin_tab(ui: &mut egui::Ui, r: &mut Rows, tab: usize, p: &mut ResinProcess, 
             r.num(ui, "Bottom wait after lift", lift, &mut p.bottom_wait_after_lift, b.bottom_wait_after_lift, 0.0..=60.0, "s", 1, true);
         }
         2 => {
-            group(ui, r, "STRENGTH");
-            if r.filter.is_empty() {
-                ui.horizontal(|ui| {
-                    let now = crate::profiles::SupportPreset::matching(p);
-                    for k in crate::profiles::SupportPreset::ALL {
-                        if ui.selectable_label(now == Some(k), k.label()).on_hover_text(k.hint()).clicked() {
-                            k.apply(p);
-                        }
-                    }
-                });
-            }
             group(ui, r, "PLACING");
             r.num(ui, "Lift off the plate", "Room under the model for supports.", &mut p.lift_from_plate, b.lift_from_plate, 0.0..=40.0, "mm", 1, false);
             r.flag(ui, "Lift automatically", "Lift each model to a height that suits its size when supports are added: more room under a large one, so its supports can branch and be braced. Never lower than the lift above.", &mut p.auto_lift, b.auto_lift, true);
@@ -1281,6 +1274,8 @@ fn resin_tab(ui: &mut egui::Ui, r: &mut Rows, tab: usize, p: &mut ResinProcess, 
             r.num(ui, "Spacing", "Closer supports hold better but leave more marks.", &mut p.support_spacing, b.support_spacing, 1.0..=20.0, "mm", 1, false);
             r.num(ui, "Coverage", "Share of the undersides held by a tip close enough. Less than 100 leaves small gaps on gentle areas, for fewer marks.", &mut p.support_coverage, b.support_coverage, 50.0..=100.0, "%", 0, true);
             r.num(ui, "Large flat areas", "Large flat undersides stick to the film as it lifts. This many percent more tips hold them.", &mut p.support_flat_extra, b.support_flat_extra, 0.0..=200.0, "%", 0, true);
+            r.num(ui, "Wider on slopes", "A slope that nearly holds itself needs fewer supports. This many percent more room between tips there; 0 places them as close as under a flat underside.", &mut p.support_slope_extra, b.support_slope_extra, 0.0..=200.0, "%", 0, true);
+            r.num(ui, "Smallest underside", "Undersides smaller than this get no supports, for fewer marks. A part that starts in mid-air is always held. 0 holds them all.", &mut p.support_min_area, b.support_min_area, 0.0..=100.0, "mm²", 1, true);
             r.int(ui, "Ring at low points", "Tips in a small ring around the lowest point of a part that starts in mid-air, so its first layers don't tear off or wobble. 0 holds it with one tip.", &mut p.island_ring_count, b.island_ring_count, 0..=8, true);
             r.num(ui, "Ring size", "", &mut p.island_ring_radius, b.island_ring_radius, 0.3..=5.0, "mm", 1, true);
             r.flag(ui, "Teeth on low edges", "A part standing on an edge or a corner gets short, thicker supports along that edge, so it doesn't twist in the peel.", &mut p.stabilizers, b.stabilizers, true);
@@ -1288,17 +1283,47 @@ fn resin_tab(ui: &mut egui::Ui, r: &mut Rows, tab: usize, p: &mut ResinProcess, 
             group(ui, r, "SHAPE");
             r.num(ui, "Tip diameter", "Where the support touches the model.", &mut p.tip_diameter, b.tip_diameter, 0.1..=2.0, "mm", 2, false);
             r.num(ui, "Contact depth", "How far a tip sinks into the surface. Shallower snaps off more cleanly; deeper holds better.", &mut p.contact_depth, b.contact_depth, 0.0..=0.6, "mm", 2, false);
+            r.pick(ui, "Tip shape", "A cone ends flat and is the easiest to snap off. A ball leaves a mark of the same size however the support leans.", &mut p.tip_shape, b.tip_shape, &crate::profiles::TipShape::ALL, crate::profiles::TipShape::label, true);
             r.num(ui, "Tip length", "", &mut p.tip_length, b.tip_length, 0.5..=8.0, "mm", 1, true);
+            r.num(ui, "Tip on thin parts", "Widest a tip may be under a part thinner than itself, such as a finger or a sword, in percent of the part's width.", &mut p.tip_fit, b.tip_fit, 30.0..=100.0, "%", 0, true);
+            r.num(ui, "Tip leans up to", "A tip leaves the surface straight on, but never leans further from upright than this.", &mut p.tip_lean, b.tip_lean, 0.0..=75.0, "°", 0, true);
             r.num(ui, "Pillar diameter", "", &mut p.pillar_diameter, b.pillar_diameter, 0.4..=6.0, "mm", 1, false);
-            r.flag(ui, "Thicker for large models", "Tall, large or heavy models get thicker supports, up to 1.6 times. The sizes set here stay the smallest.", &mut p.support_auto_size, b.support_auto_size, true);
+            r.flag(ui, "Thicker for large models", "Tall, large or heavy models get thicker supports. The sizes set here stay the smallest.", &mut p.support_auto_size, b.support_auto_size, true);
+            r.num(ui, "Thicker at most", "How many times as thick supports may get for a large model.", &mut p.support_max_growth, b.support_max_growth, 1.0..=3.0, "×", 2, true);
             r.num(ui, "Base diameter", "", &mut p.base_diameter, b.base_diameter, 1.0..=15.0, "mm", 1, true);
+            r.num(ui, "Base cone height", "Height over which a foot narrows from the base diameter to the pillar.", &mut p.base_cone, b.base_cone, 0.1..=10.0, "mm", 1, true);
+            r.num(ui, "Base disc height", "A flat disc under each foot, for more grip on the plate. 0 leaves it out.", &mut p.base_disc, b.base_disc, 0.0..=5.0, "mm", 1, true);
+            r.flag(ui, "Bases on the raft", "Give pillars their wide base on a raft too, not only on the bare plate.", &mut p.base_on_raft, b.base_on_raft, true);
             r.num(ui, "Join pillars within", "Nearby supports share a pillar, like a tree.", &mut p.branch_merge, b.branch_merge, 0.0..=30.0, "mm", 1, true);
+            r.int(ui, "Branches per pillar", "Most supports that may join one pillar beside its own. 0 gives each its own pillar.", &mut p.branch_count, b.branch_count, 0..=50, true);
+            r.num(ui, "Branches lean up to", "Furthest a branch leans from upright. More lets supports share a pillar further away, but flat branches print badly.", &mut p.branch_lean, b.branch_lean, 15.0..=70.0, "°", 0, true);
+            r.num(ui, "Branch thickness", "Thickness of branches and of the neck below a tip, in percent of the pillar.", &mut p.branch_thickness, b.branch_thickness, 30.0..=100.0, "%", 0, true);
             r.pick(ui, "Cross-bracing", "Ties tall pillars together so they don't sway: each to its nearest neighbour, or each in two directions, with a kickstand for a pillar that can't be tied both ways.", &mut p.bracing, b.bracing, &crate::profiles::Bracing::ALL, crate::profiles::Bracing::label, false);
+            if p.bracing != crate::profiles::Bracing::Off || !r.filter.is_empty() {
+                r.pick(ui, "Brace pattern", "Zigzag goes up from one pillar to the other and back. One way uses about as much resin, all leaning the same way. Crossed puts two at each height, like an X: the stiffest.", &mut p.brace_pattern, b.brace_pattern, &crate::profiles::BracePattern::ALL, crate::profiles::BracePattern::label, true);
+                r.num(ui, "Brace thickness", "0 follows the pillars. Never thicker than the pillars it ties.", &mut p.brace_diameter, b.brace_diameter, 0.0..=4.0, "mm", 2, true);
+                r.num(ui, "First brace at", "Height of the lowest brace above the foot.", &mut p.brace_start, b.brace_start, 0.0..=30.0, "mm", 1, true);
+                r.num(ui, "Gap between braces", "Free height between one brace and the next. 0 puts one right after another.", &mut p.brace_gap, b.brace_gap, 0.0..=50.0, "mm", 1, true);
+                r.num(ui, "Brace pillars within", "Furthest apart two pillars may stand to be tied together.", &mut p.brace_reach, b.brace_reach, 3.5..=50.0, "mm", 1, true);
+                r.num(ui, "Brace pillars from", "Shorter pillars than this stand on their own.", &mut p.brace_from, b.brace_from, 2.0..=100.0, "mm", 1, true);
+            }
             r.flag(ui, "Allow on the model", "Let a support stand on the model, only where a part would otherwise fall off and nothing else can reach it.", &mut p.supports_on_model, b.supports_on_model, true);
+            if p.supports_on_model || !r.filter.is_empty() {
+                r.num(ui, "Lean on the model", "How far a support that stands on the model may lean to find a spot for its foot. 0 only looks straight down.", &mut p.model_lean, b.model_lean, 0.0..=60.0, "°", 0, true);
+            }
             group(ui, r, "RAFT");
             r.flag(ui, "Raft", "A flat base tying all pillars together on the plate.", &mut p.raft, b.raft, false);
-            r.pick(ui, "Raft type", "Solid is one slab. Lines are bars with gaps for the resin to flow through, tied by a solid rim and solid discs under the feet. A wall with gaps stiffens the raft's rim and lets the resin drain.", &mut p.raft_type, b.raft_type, &crate::profiles::RaftType::ALL, crate::profiles::RaftType::label, true);
-            r.num(ui, "Wall height", "", &mut p.raft_wall_height, b.raft_wall_height, 0.5..=10.0, "mm", 1, true);
+            r.pick(ui, "Raft type", "Solid is one slab. Lines are bars with gaps for the resin to flow through, tied by a solid rim and solid discs under the feet. A wall with gaps stiffens the raft's rim and lets the resin drain. Only a wall leaves the pillars standing on the plate.", &mut p.raft_type, b.raft_type, &crate::profiles::RaftType::ALL, crate::profiles::RaftType::label, true);
+            if p.raft_type.has_wall() || !r.filter.is_empty() {
+                r.num(ui, "Wall height", "", &mut p.raft_wall_height, b.raft_wall_height, 0.2..=10.0, "mm", 1, true);
+                r.num(ui, "Raft wall thickness", "", &mut p.raft_wall_thickness, b.raft_wall_thickness, 0.3..=5.0, "mm", 1, true);
+                r.num(ui, "Wall gap width", "The gaps in the raft's wall, where resin drains. 0 makes them as wide as a vent hole.", &mut p.raft_wall_gap, b.raft_wall_gap, 0.0..=10.0, "mm", 1, true);
+                r.num(ui, "Wall gap every", "How far apart the gaps in the raft's wall are.", &mut p.raft_wall_gap_every, b.raft_wall_gap_every, 2.0..=50.0, "mm", 1, true);
+            }
+            if p.raft_type.has_lines() || !r.filter.is_empty() {
+                r.num(ui, "Raft line width", "", &mut p.raft_line_width, b.raft_line_width, 0.4..=10.0, "mm", 1, true);
+                r.num(ui, "Raft line height", "Lower lines save resin and let more of it flow. The rim and the discs under the feet keep the raft's thickness. 0 is as thick as the raft.", &mut p.raft_line_height, b.raft_line_height, 0.0..=5.0, "mm", 1, true);
+            }
             r.num(ui, "Raft thickness", "", &mut p.raft_height, b.raft_height, 0.2..=5.0, "mm", 1, true);
             r.num(ui, "Raft margin", "", &mut p.raft_margin, b.raft_margin, 0.0..=15.0, "mm", 1, true);
             r.num(ui, "Raft edge slope", "Makes the raft's foot wider than its top, so the edge doesn't peel off the plate.", &mut p.raft_chamfer, b.raft_chamfer, 0.0..=3.0, "mm", 1, true);

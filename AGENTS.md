@@ -57,7 +57,7 @@ Every file starts with a `//!` comment saying what it is for; read it first.
 | `src/app/` | The window: `settings.rs` (left panel, every setting row), `actions.rs` (import, slice, export, support cache keys), `panels.rs`, `view.rs`, `preview.rs`, `theme.rs`, `menu.rs`, `top.rs`, `craft.rs` (the craft-ui runtime), `control.rs` (the control server), `updates.rs` (new releases through craft-update), `preferences.rs` (File › Preferences…), `agent.rs` (the agent panel and its tools run on the plate) |
 | `src/profiles.rs` | Every setting the slicers understand (`FdmPrinter`, `Filament`, `FdmProcess`, `ResinPrinter`, `ResinMaterial`, `ResinProcess`), their `Default`s and the built-in presets |
 | `src/fdm/` | Filament slicer: `plan.rs` (mesh to layer plans), `writer.rs`, `gcode.rs`, `infill.rs`, `support.rs`, `contour.rs`; end-to-end tests in `tests.rs` |
-| `src/resin/` | Resin slicer: `supports.rs` (automatic supports and raft), `hollow.rs`, `raster.rs`, `gpu.rs`, and file formats `export.rs`, `goo.rs`, `anycubic.rs` |
+| `src/resin/` | Resin slicer: `supports.rs` (automatic supports and raft), `links.rs` (bridges, braces and kickstands placed by hand; the window side is `src/app/joins.rs`), `hollow.rs`, `raster.rs`, `gpu.rs`, and file formats `export.rs`, `goo.rs`, `anycubic.rs` |
 | `src/geom.rs` | 2D polygon helpers on clipper2 (integer coordinates; convert with `pt`/`from_pt`) |
 | `src/mesh.rs` | Triangle meshes: loading, repair, BVH ray casts, `triangulate`, primitives |
 | `src/slicing.rs` | Cutting meshes into layers, shared by both slicers |

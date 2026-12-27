@@ -686,15 +686,7 @@ impl App {
     /// the colour of the row's name, which differs on the dark 3D view.
     pub fn support_basics(&mut self, ui: &mut egui::Ui, o: &PlateObject, dim: Color32) {
         let ctx = ui.ctx().clone();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(crate::i18n::tr("Strength")).small().color(dim));
-            let now = crate::profiles::SupportPreset::matching(&self.resin_process);
-            for k in crate::profiles::SupportPreset::ALL {
-                if ui.selectable_label(now == Some(k), k.label()).on_hover_text(k.hint()).clicked() {
-                    k.apply(&mut self.resin_process);
-                }
-            }
-        });
+        self.strength_row(ui, dim);
         let following = o.support_points.iter().filter(|s| s.size.is_none()).count();
         let kept = o.support_points.len() - following;
         let automatic = o.support_points.iter().filter(|s| !s.manual && s.size.is_none()).count();
@@ -718,10 +710,10 @@ impl App {
                 let count = self.auto_support(o.id);
                 self.toast(&ctx, ToastKind::Good, crate::i18n::tr("Placed {count} supports.").replace("{count}", &count.to_string()));
             }
-            if ui.add_enabled(!o.support_points.is_empty(), egui::Button::new(crate::i18n::tr("Remove all"))).clicked() {
+            if ui.add_enabled(!o.support_points.is_empty() || !o.support_links.is_empty(), egui::Button::new(crate::i18n::tr("Remove all"))).clicked() {
                 self.push_undo();
                 if let Some(s) = self.plate_mut().objects.iter_mut().find(|s| s.id == o.id) {
-                    s.support_points.clear();
+                    s.clear_supports();
                 }
             }
         });
@@ -757,6 +749,23 @@ impl App {
                 }
             }
         });
+        let loose = cache.as_ref().map(|c| c.loose.clone()).unwrap_or_default();
+        if !o.support_links.is_empty() {
+            stat(ui, "Bridges, braces and kickstands by hand", (o.support_links.len() - loose.len().min(o.support_links.len())).to_string());
+        }
+        if !loose.is_empty() {
+            ui.label(RichText::new(crate::i18n::tr("{count} placed by hand have no support near them any more, or no clear way: the red squares. They are left out of the print.").replace("{count}", &loose.len().to_string())).small().color(ui_red()));
+            if ui.button(crate::i18n::tr("Remove these")).clicked() {
+                self.push_undo();
+                if let Some(s) = self.selected_mut() {
+                    let mut k = 0;
+                    s.support_links.retain(|_| {
+                        k += 1;
+                        !loose.contains(&(k - 1))
+                    });
+                }
+            }
+        }
         if !o.support_points.is_empty() {
             stat(ui, "Touch points", o.support_points.len().to_string());
             if kept > 0 {

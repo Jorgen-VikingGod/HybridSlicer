@@ -21,7 +21,7 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 }
 
 impl App {
-    fn to_screen(&self, rect: Rect, p: Vec3) -> Option<Pos2> {
+    pub(super) fn to_screen(&self, rect: Rect, p: Vec3) -> Option<Pos2> {
         self.camera.project(p).map(|n| {
             Pos2::new(
                 rect.left() + (n.x * 0.5 + 0.5) * rect.width(),
@@ -30,7 +30,7 @@ impl App {
         })
     }
 
-    fn ray_at(&self, rect: Rect, p: Pos2) -> (Vec3, Vec3) {
+    pub(super) fn ray_at(&self, rect: Rect, p: Pos2) -> (Vec3, Vec3) {
         let x = (p.x - rect.left()) / rect.width() * 2.0 - 1.0;
         let y = 1.0 - (p.y - rect.top()) / rect.height() * 2.0;
         self.camera.ray(V2::new(x, y))
@@ -116,6 +116,7 @@ impl App {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
             }
         }
+        self.follow_join();
         self.sync_toolpath();
         let full = ui.available_rect_before_wrap();
         let split = self.stage == Stage::Preview && self.resin() && self.resin_result.is_some();
@@ -238,6 +239,10 @@ impl App {
         }
 
         let modifiers = ui.input(|i| i.modifiers);
+        if self.tool == Tool::SupportPoint && self.hover_join(rect, hover.filter(|_| resp.hovered()), modifiers) {
+            // It has a mark of its own.
+            self.hover_point = None;
+        }
         let wants_drags = self.tool == Tool::Plugin && self.plugin_tool.as_ref().is_some_and(|(_, t)| t.drag);
         if wants_drags {
             // A plugin tool that takes drags gets them instead of the view turning.
@@ -349,6 +354,8 @@ impl App {
                     Tool::SupportPoint => {
                         if shift {
                             self.remove_near(rect, p, false);
+                        } else if self.click_join(&ctx, rect, p, modifiers) {
+                            // A branch, bridge, brace or kickstand.
                         } else if let Some((id, hit, n)) = picked {
                             self.add_point(id, hit, n);
                         }
@@ -439,6 +446,7 @@ impl App {
             critical: true,
             size: None,
             tooth: false,
+            attach: None,
         });
         // Clear the plate so a first support has room to reach it.
         if first {
@@ -467,6 +475,13 @@ impl App {
                     }
                 }
             }
+        }
+        if let Some((id, k, _)) = self.link_near(rect, p).filter(|l| !holes && best.is_none_or(|b| l.2 < b.2)) {
+            self.push_undo();
+            if let Some(o) = self.plate_mut().objects.iter_mut().find(|o| o.id == id) {
+                o.support_links.remove(k);
+            }
+            return;
         }
         if let Some((id, i, _)) = best {
             self.push_undo();
@@ -851,6 +866,9 @@ impl App {
         }
         if self.resin() {
             let show_points = self.tool == Tool::SupportPoint;
+            if show_points && self.stage == Stage::Prepare {
+                self.draw_joins(&painter, rect);
+            }
             for o in &self.plate().objects {
                 let m = o.matrix();
                 if show_points {
@@ -1647,7 +1665,12 @@ impl App {
                         }
                         ui.checkbox(&mut self.show_specks, crate::i18n::tr("Show specks")).on_hover_text(crate::i18n::tr("Also list islands smaller than 0.15 mm². Often just the tip of a support; resin may hold them."));
                     }
-                    ui.label(egui::RichText::new(crate::i18n::tr("Click: add a support · Shift+click: remove")).small().color(CANVAS_DIM));
+                    ui.separator();
+                    self.kind_row(ui);
+                    ui.label(egui::RichText::new(crate::i18n::tr(self.join_hint())).small().color(CANVAS_DIM));
+                    if self.support_kind == super::joins::SupportKind::Support && self.join_from.is_none() {
+                        ui.label(egui::RichText::new(crate::i18n::tr("Alt-click two ends: branch, bridge or brace · Ctrl-click a support: kickstand")).small().color(CANVAS_DIM));
+                    }
                 });
         });
         if let Some(k) = go {

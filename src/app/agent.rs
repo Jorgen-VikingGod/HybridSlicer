@@ -703,6 +703,7 @@ fn object_entry<'a>(selection: &'a [u64], supports: &'a AHashMap<u64, SupportCac
             "size_mm": [round1(b.x - a.x), round1(b.y - a.y), round1(b.z - a.z)],
             "selected": selection.contains(&o.id),
             "support_points": o.support_points.len(),
+            "support_links": o.support_links.len(),
             "support_pillars": supports.get(&o.id).map_or(0, |s| s.pillars),
         })
     }
