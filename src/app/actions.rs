@@ -684,15 +684,15 @@ impl App {
         // Supports that keep their own sizes rebuild when those change.
         let kept: f32 = o.support_points.iter().filter_map(|s| s.size).map(|z| z.tip_diameter + z.contact_depth * 3.0 + z.pillar_diameter * 7.0 + z.base_diameter * 11.0).sum();
         format!(
-            "{:?}{:?}{:?}{:?}|{}|{}|{:?}{:?}",
+            "{:?}{:?}{:?}{:?}|{}|{}|{}|{}",
             o.mesh_id,
             o.pos,
             o.rot,
             o.scale,
             o.support_points.iter().map(|s| s.pos[0] + s.pos[1] * 3.0 + s.pos[2] * 7.0).sum::<f32>(),
             kept,
-            (o.support_points.len(), p.tip_diameter, p.tip_length, p.pillar_diameter, p.base_diameter, p.branch_merge, p.bracing, p.raft, p.raft_height, p.raft_margin),
-            (p.raft_chamfer, p.raft_vents, p.raft_vent_width, p.raft_vent_pitch, p.support_auto_size, p.raft_type, p.raft_wall_height),
+            o.support_points.len(),
+            supports::shape_key(p),
         )
     }
 

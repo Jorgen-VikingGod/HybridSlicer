@@ -252,6 +252,7 @@ impl App {
         self.library_window(ui);
         self.calibration_window(ui);
         self.import_report_window(ui);
+        self.strength_window(ui);
         self.mix_window(ui);
         // A drag dropped outside both panels just ends.
         let ctx = ui.ctx().clone();

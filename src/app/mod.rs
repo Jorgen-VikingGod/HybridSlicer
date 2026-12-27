@@ -21,6 +21,7 @@ mod patterns;
 mod plugins;
 mod preview;
 mod settings;
+mod strengths;
 pub mod theme;
 mod top;
 mod updates;
@@ -403,7 +404,7 @@ pub struct App {
     pub island_pos: usize,
     /// The settings each object's automatic supports were last placed with
     /// (`supports::placement_key`), so the panel can say when they no longer match.
-    pub support_placed_with: AHashMap<u64, [f32; 6]>,
+    pub support_placed_with: AHashMap<u64, [f32; 8]>,
     pub toasts: Vec<Toast>,
     /// File dialogs asked for and not answered yet.
     pub dialogs: craft_dialogs::Dialogs<dialogs::Pick>,
@@ -413,6 +414,10 @@ pub struct App {
     pub show_printer: bool,
     /// What the last profile import could not carry over, shown until closed.
     pub import_notes: Option<Vec<String>>,
+    /// The small window about one of the person's own support strengths.
+    pub strength_ask: Option<strengths::StrengthAsk>,
+    /// The name of the own strength chosen last, still meant after a setting of it changed.
+    pub strength_used: Option<String>,
     pub show_material: bool,
     /// The resin list also shows resins tested on other printers.
     pub resins_for_all_printers: bool,
@@ -671,6 +676,8 @@ impl App {
             settings_tab: 0,
             show_printer: false,
             import_notes: None,
+            strength_ask: None,
+            strength_used: None,
             show_material: false,
             resins_for_all_printers: false,
             show_lists: false,

@@ -686,15 +686,7 @@ impl App {
     /// the colour of the row's name, which differs on the dark 3D view.
     pub fn support_basics(&mut self, ui: &mut egui::Ui, o: &PlateObject, dim: Color32) {
         let ctx = ui.ctx().clone();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(crate::i18n::tr("Strength")).small().color(dim));
-            let now = crate::profiles::SupportPreset::matching(&self.resin_process);
-            for k in crate::profiles::SupportPreset::ALL {
-                if ui.selectable_label(now == Some(k), k.label()).on_hover_text(k.hint()).clicked() {
-                    k.apply(&mut self.resin_process);
-                }
-            }
-        });
+        self.strength_row(ui, dim);
         let following = o.support_points.iter().filter(|s| s.size.is_none()).count();
         let kept = o.support_points.len() - following;
         let automatic = o.support_points.iter().filter(|s| !s.manual && s.size.is_none()).count();

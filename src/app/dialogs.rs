@@ -17,6 +17,9 @@ pub enum Pick {
     SaveProject,
     OpenProject,
     ImportProfiles,
+    /// One of the person's own support strengths, by name.
+    SaveStrength(String),
+    ImportStrength,
     LibraryFolder,
     AddSvg,
     InstallPlugin,
@@ -78,6 +81,8 @@ impl App {
         match then {
             Pick::AddModels => self.import_files(paths),
             Pick::ImportProfiles => self.import_profiles_from(ctx, &paths),
+            Pick::SaveStrength(name) => self.export_strength_to(ctx, &name, &with_extension(path, "json")),
+            Pick::ImportStrength => self.import_strength_from(ctx, &path),
             Pick::LibraryFolder => self.library_folder_from(ctx, &path),
             Pick::InstallPlugin => self.install_plugins_from(ctx, &paths),
             Pick::SaveGcode => {

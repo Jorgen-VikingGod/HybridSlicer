@@ -149,7 +149,7 @@ mod tests {
         // so nothing quietly stays English in a translated window.
         let table = table();
         let mut missing = Vec::new();
-        for file in ["mod", "top", "panels", "dock", "view", "settings", "preview", "actions", "frame", "plugins", "preferences", "agent"] {
+        for file in ["mod", "top", "panels", "dock", "view", "settings", "preview", "actions", "frame", "plugins", "preferences", "agent", "strengths"] {
             let src = std::fs::read_to_string(format!("{}/src/app/{file}.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
             let mut rest = src.as_str();
             while let Some(i) = rest.find("i18n::tr(\"") {
