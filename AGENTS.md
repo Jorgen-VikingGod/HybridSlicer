@@ -75,7 +75,9 @@ Every file starts with a `//!` comment saying what it is for; read it first.
 Shared libraries come from `storytold/craft-libs` (`craft-*` crates), all pinned to **one**
 commit in `Cargo.toml`. If you move one pin, move them all to the same commit, and set the
 `[patch.crates-io]` revisions of storytold's egui and winit forks at the bottom of `Cargo.toml`
-to the ones in craft-libs' own root `Cargo.toml` at that commit. Prefer a craft crate over a
+to the ones in craft-libs' own root `Cargo.toml` at that commit. The
+`kurbo`, `linesweeper`, `simplecss` and `usvg` patches come from craft-libs itself and move with
+the pins. Prefer a craft crate over a
 new dependency or code of our own when one does the job.
 
 ## The window on the craft-ui runtime
