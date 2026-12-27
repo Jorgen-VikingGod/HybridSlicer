@@ -38,7 +38,7 @@ man() {
 }
 
 big fdm-preview.png --slice
-big fdm-painted.png --demo-paint
+big fdm-painted.png --printer "Snapmaker U1 (0.4 nozzle)" --demo-paint --zoom 1.6
 big resin-preview.png --resin --supports --hollow --slice --cut-view
 big resin-prepare.png --resin --supports --hollow --cut-view
 # For the "Inside the app" screens on the website's start page.
@@ -50,7 +50,7 @@ man fdm-prepare.png
 man fdm-lay-flat.png --tool lay-flat
 man fdm-cut.png --tool cut
 man fdm-measure.png --tool measure
-man fdm-paint.png --tool paint --demo-paint
+man fdm-paint.png --printer "Snapmaker U1 (0.4 nozzle)" --tool paint --demo-paint --zoom 1.6
 man fdm-mixes-painted.png --tool paint --demo-mixes --demo-paint
 man fdm-settings-quality.png --tab 0
 man fdm-settings-strength.png --tab 1
@@ -71,6 +71,9 @@ man fdm-tree-supports.png --printer "Snapmaker U1 (0.4 nozzle)" --supports --sli
 man resin-prepare.png --resin
 man resin-supports.png --resin --supports
 man resin-support-points.png --resin --supports --tool support-point
+# A small trough held by supports, branches, a bridge, braces and a kickstand placed by hand.
+man resin-hand-supports.png --resin --tool support-point --zoom 1.8 docs/automation/hand-placed-supports.hsproject
+man resin-settings-supports.png --resin --supports --tab 2
 man resin-hollow.png --resin --hollow --cut-view
 man resin-drain-holes.png --resin --hollow --tool drain-hole
 man resin-preview.png --resin --supports --hollow --slice
