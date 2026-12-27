@@ -111,37 +111,37 @@ wasmi = { version = "2.0", default-features = false, features = ["std", "validat
 # Shared Craft libraries (MIT OR Apache-2.0), pinned to one commit of
 # https://github.com/storytold/craft-libs. Update every pin together, and keep the
 # [patch.crates-io] revisions at the bottom the same as craft-libs' own at that commit.
-craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-png = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-jpeg = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-mesh = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", default-features = false, features = ["stl", "obj", "ply", "gltf", "fbx"] }
-craft-mcp-server = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["ui"] }
-craft-sniff = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["egui"] }
-craft-window = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["ui"] }
-craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["appearance"] }
-craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["ui"] }
-craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-host = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-png = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-jpeg = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-mesh = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", default-features = false, features = ["stl", "obj", "ply", "gltf", "fbx"] }
+craft-mcp-server = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["ui"] }
+craft-sniff = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["egui"] }
+craft-window = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["ui"] }
+craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["appearance"] }
+craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["ui"] }
+craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-host = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
 # New releases: the check, the update prompt, downloading, checking and installing (updates.rs).
-craft-update = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["ui"] }
-craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
-craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-update = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["ui"] }
+craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
 # The in-app agent: the person's own Claude Code, Codex or OpenCode run against the window's
 # tools, and its chat panel (src/agent/).
-craft-agent = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["ui"] }
+craft-agent = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de", features = ["ui"] }
 # The agent folders every agent call is confined to (`Roots`, `Access`).
-craft-mcp = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-mcp = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
 # Checking a plugin's file before it is run: its exports, imports and manifest section.
-craft-wasm = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-wasm = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
 
 [dev-dependencies]
 truck-modeling = "0.6"
@@ -163,13 +163,19 @@ codegen-units = 4
 # crate from the same revision. Keep these revisions the same as the root `Cargo.toml` of
 # craft-libs at the pinned commit.
 [patch.crates-io]
-ecolor = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
-emath = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
-epaint = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
-epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
-egui = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
-egui-winit = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
-egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
-egui_glow = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
-eframe = { git = "https://github.com/storytold/egui.git", rev = "600b52a40c0198f45567e3768eb359182aae7675" }
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 winit = { git = "https://github.com/storytold/winit.git", rev = "60d49bec0ab21a0f085dd0f89587771d42fdeda4" }
+# craft-libs builds against its own repaired copies of these (its vendor/ folder), and a patch there
+# doesn't reach us: take them from the same commit as the craft pins above.
+kurbo = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+linesweeper = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+simplecss = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
+usvg = { git = "https://github.com/storytold/craft-libs", rev = "8cb13065b4ddbbe28aad763334aee6b3b8dbd5de" }
