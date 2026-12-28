@@ -2651,6 +2651,11 @@ pub fn config_dir() -> PathBuf {
     if let Ok(d) = std::env::var("HYBRIDSLICER_CONFIG") {
         return PathBuf::from(d);
     }
+    // The unit tests start from an empty folder, so what the person running them has installed
+    // or set neither changes a result nor gets written to.
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("hybridslicer-tests-{}", std::process::id()));
+    }
     #[cfg(target_os = "windows")]
     let base = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
     #[cfg(target_os = "macos")]
