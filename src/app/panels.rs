@@ -681,11 +681,13 @@ impl App {
         changed
     }
 
-    /// Strength, *Add automatically* and *Remove all* for the selected model:
-    /// in the Supports card and again in the support tool's panel. `dim` is
-    /// the colour of the row's name, which differs on the dark 3D view.
+    /// Strength, *Add automatically* and *Remove all* for the selected models:
+    /// in the Supports card and again in the support tool's panel. `o` is the
+    /// model shown; the buttons act on every selected model. `dim` is the
+    /// colour of the row's name, which differs on the dark 3D view.
     pub fn support_basics(&mut self, ui: &mut egui::Ui, o: &PlateObject, dim: Color32) {
         let ctx = ui.ctx().clone();
+        let targets = self.support_targets(o.id);
         self.strength_row(ui, dim);
         let following = o.support_points.iter().filter(|s| s.size.is_none()).count();
         let kept = o.support_points.len() - following;
@@ -697,7 +699,9 @@ impl App {
             ui.label(RichText::new(crate::i18n::tr("These supports were placed with other settings. Place them again to get as many as the settings ask for.")).small().color(ui_yellow()));
             if ui.button(crate::i18n::tr("Place again")).on_hover_text(crate::i18n::tr("Place the automatic supports again with the settings shown. Supports placed by hand or with their own sizes stay.")).clicked() {
                 self.push_undo();
-                let count = self.auto_support(o.id);
+                let key = crate::resin::supports::placement_key(&self.resin_process);
+                let stale: Vec<u64> = targets.iter().copied().filter(|id| self.support_placed_with.get(id).is_some_and(|k| *k != key)).collect();
+                let count = self.auto_support_each(&stale);
                 self.toast(&ctx, ToastKind::Good, crate::i18n::tr("Placed {count} supports.").replace("{count}", &count.to_string()));
             }
         }
@@ -707,12 +711,13 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if ui.button(crate::i18n::tr("Add automatically")).on_hover_text(crate::i18n::tr("Lift the model and place supports wherever it needs holding. Supports placed by hand or with their own sizes stay.")).clicked() {
                 self.push_undo();
-                let count = self.auto_support(o.id);
+                let count = self.auto_support_each(&targets);
                 self.toast(&ctx, ToastKind::Good, crate::i18n::tr("Placed {count} supports.").replace("{count}", &count.to_string()));
             }
-            if ui.add_enabled(!o.support_points.is_empty() || !o.support_links.is_empty(), egui::Button::new(crate::i18n::tr("Remove all"))).clicked() {
+            let any = self.plate().objects.iter().any(|s| targets.contains(&s.id) && (!s.support_points.is_empty() || !s.support_links.is_empty()));
+            if ui.add_enabled(any, egui::Button::new(crate::i18n::tr("Remove all"))).clicked() {
                 self.push_undo();
-                if let Some(s) = self.plate_mut().objects.iter_mut().find(|s| s.id == o.id) {
+                for s in self.plate_mut().objects.iter_mut().filter(|s| targets.contains(&s.id)) {
                     s.clear_supports();
                 }
             }
