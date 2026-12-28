@@ -67,6 +67,12 @@
     <display_length compare="ge">1000</display_length>
   </requires>
   <releases>
+    <release version="0.38.0" date="2026-12-28">
+      <description>
+        <p>Filament supports now hold up curved and sloped undersides at any layer height, and their lines stack into thin walls that are easy to snap off; the old pattern stays as Crossed lines. In resin prints, a bridge placed by hand takes the island it holds off the list, and the Light tab is now called Lift. Printer instructions change for filament prints with supports; all others are exactly the same as in 0.37.0.</p>
+      </description>
+      <url>https://github.com/Jorgen-VikingGod/HybridSlicer/releases/tag/v0.38.0</url>
+    </release>
     <release version="0.37.0" date="2026-12-27">
       <description>
         <p>Resin supports can be joined by hand with branches, bridges, braces and kickstands. Tips, pillars, feet, cross-bracing and rafts have many more settings, there are two new raft types, and your own support strengths can be saved, shared and picked beside Light, Medium and Heavy. Printer instructions for the same model and settings are exactly the same as in 0.36.1.</p>
