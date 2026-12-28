@@ -357,7 +357,7 @@ impl App {
                 ui.checkbox(&mut self.advanced, crate::i18n::tr("Advanced"));
             });
         });
-        let mut tabs: Vec<&str> = if self.resin() { vec!["Layers", "Light", "Supports", "Hollow"] } else { vec!["Quality", "Strength", "Speed", "Support", "Other"] };
+        let mut tabs: Vec<&str> = if self.resin() { vec!["Layers", "Lift", "Supports", "Hollow"] } else { vec!["Quality", "Strength", "Speed", "Support", "Other"] };
         let built_in = tabs.len();
         // Cards plugins add to the print settings get a tab of their own.
         let (mut cards, dynamic_cards) = plugin_cards(&self.plugins, self.resin());
