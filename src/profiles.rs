@@ -828,19 +828,23 @@ impl InterfacePattern {
 /// The pattern inside the support body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum SupportBase {
-    /// Lines that turn every layer.
+    /// Lines the same way on every layer, so they stack into thin walls: each line rests on
+    /// the one below along its whole length.
     #[default]
     Lines,
+    /// Lines that turn a right angle every layer; each layer spans the gaps of the one below.
+    Crossed,
     Honeycomb,
     /// Only what the interface above needs, thinning out toward the plate.
     Lightning,
 }
 
 impl SupportBase {
-    pub const ALL: [SupportBase; 3] = [SupportBase::Lines, SupportBase::Honeycomb, SupportBase::Lightning];
+    pub const ALL: [SupportBase; 4] = [SupportBase::Lines, SupportBase::Crossed, SupportBase::Honeycomb, SupportBase::Lightning];
     pub fn label(self) -> &'static str {
         match self {
             SupportBase::Lines => "Lines",
+            SupportBase::Crossed => "Crossed lines",
             SupportBase::Honeycomb => "Honeycomb",
             SupportBase::Lightning => "Lightning",
         }
