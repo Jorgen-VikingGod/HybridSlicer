@@ -336,6 +336,8 @@ pub struct App {
     pub measure: Vec<Vec3>,
     pub show_overhang: bool,
     pub lock_scale: bool,
+    /// Space left between models when the plate is arranged, in mm: for filament, then resin.
+    pub arrange_gap: [f32; 2],
     pub hover_point: Option<(Vec3, Vec3)>,
     /// Painting: filament slot, mode, brush size (mm) and crease angle for fill.
     pub paint_slot: usize,
@@ -623,6 +625,7 @@ impl App {
             measure: Vec::new(),
             show_overhang: false,
             lock_scale: true,
+            arrange_gap: [5.0, 5.0],
             hover_point: None,
             paint_slot: 1,
             paint_mode: PaintMode::Brush,
@@ -962,6 +965,11 @@ impl App {
         }
     }
     /// Parts of the bed nothing may sit on.
+    /// The space between models that arranging leaves for the current mode, in mm.
+    pub fn arrange_gap(&self) -> f32 {
+        self.arrange_gap[usize::from(self.resin())].max(0.0)
+    }
+
     pub fn exclude_areas(&self) -> Vec<[f32; 4]> {
         if self.resin() { Vec::new() } else { self.fdm_printer.exclude_areas.clone() }
     }

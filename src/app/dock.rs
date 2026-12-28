@@ -489,6 +489,16 @@ impl App {
                 self.arrange_selection_now(&ctx);
             }
         });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(crate::i18n::tr("Space between models")).color(ui_dim()));
+            let hint = if self.resin() {
+                "Measured between the models themselves. Their supports and rafts are not counted: with a small space, rafts may meet and print as one."
+            } else {
+                "Measured between the models themselves. A brim or skirt is not counted."
+            };
+            let k = usize::from(self.resin());
+            ui.add(egui::DragValue::new(&mut self.arrange_gap[k]).range(0.0..=50.0).speed(0.1).suffix(" mm")).on_hover_text(crate::i18n::tr(hint));
+        });
         if !has {
             self.select_hint(ui, "orient it");
         } else if self.resin() {
