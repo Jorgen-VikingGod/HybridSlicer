@@ -322,14 +322,26 @@ def slugify(text, seen):
     return s
 
 
-def inline(text):
+def picture(alt, src, image_map):
+    w, h, url = image_map.get(os.path.basename(src), (1400, 875, src))
+    return '<img src="%s" alt="%s" width="%d" height="%d" loading="lazy" decoding="async">' % (url, html.escape(alt), w, h)
+
+
+def inline(text, image_map=None):
+    """Bold, italics, code and links, and pictures when `image_map` is given."""
     codes = []
 
     def keep_code(m):
         codes.append("<code>%s</code>" % html.escape(m.group(1)))
         return "\x00%d\x00" % (len(codes) - 1)
 
+    def keep_picture(m):
+        codes.append(picture(m.group(1), m.group(2), image_map))
+        return "\x00%d\x00" % (len(codes) - 1)
+
     text = re.sub(r"`([^`]+)`", keep_code, text)
+    if image_map is not None:
+        text = re.sub(r"!\[([^\]]*)\]\(([^)\s]+)\)", keep_picture, text)
     text = html.escape(text, quote=False)
 
     def link(m):
@@ -390,10 +402,7 @@ def markdown(md, image_map, seen=None):
             continue
         m = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)$", s)
         if m:
-            alt, src = m.group(1), m.group(2)
-            name = os.path.basename(src)
-            w, h, url = image_map.get(name, (1400, 875, src))
-            out.append('<p><img src="%s" alt="%s" width="%d" height="%d" loading="lazy" decoding="async"></p>' % (url, html.escape(alt), w, h))
+            out.append("<p>%s</p>" % picture(m.group(1), m.group(2), image_map))
             i += 1
             continue
         if s.startswith(">"):
@@ -428,7 +437,7 @@ def markdown(md, image_map, seen=None):
                     i += 1
                 else:
                     break
-            out.append(render_list(items))
+            out.append(render_list(items, image_map))
             continue
         buf = [s]
         i += 1
@@ -439,7 +448,7 @@ def markdown(md, image_map, seen=None):
     return "\n".join(out), heads
 
 
-def render_list(items):
+def render_list(items, image_map):
     html_parts, stack = [], []
     for indent, ordered, text in items:
         tag = "ol" if ordered else "ul"
@@ -450,7 +459,7 @@ def render_list(items):
             while stack and indent < stack[-1][0]:
                 html_parts.append("</li></%s>" % stack.pop()[1])
             html_parts.append("</li>")
-        html_parts.append("<li>%s" % inline(text))
+        html_parts.append("<li>%s" % inline(text, image_map))
     while stack:
         html_parts.append("</li></%s>" % stack.pop()[1])
     return "".join(html_parts)
