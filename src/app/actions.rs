@@ -816,9 +816,6 @@ impl App {
             let up = Vec3::Z * o.pos.z;
             let mut open: Vec<(&supports::IslandSpot, u64, supports::IslandSpot)> = Vec::new();
             for (s, &mesh) in c.spots.iter().zip(&c.mesh_ids) {
-                if self.island_ignored.iter().any(|(id, low)| *id == o.id && low.distance(s.low - up) < 0.01) {
-                    continue;
-                }
                 let spot = s.placed(shift);
                 if tips.iter().any(|t| spot.held_by(*t)) {
                     continue;
@@ -828,8 +825,8 @@ impl App {
             // A bridge holds an island when one end is on the island's first layers, like a
             // tip, and the other end is on something held: the rest of the model, or an island
             // held already. Only an island's first layers are known, so an end anywhere over
-            // one that still floats counts as floating too. One that couldn't be built holds
-            // nothing.
+            // one that still floats counts as floating too, specks and ignored ones included.
+            // One that couldn't be built holds nothing.
             let loose: &[usize] = built.map(|s| s.loose.as_slice()).unwrap_or(&[]);
             let bridges: Vec<[Vec3; 2]> = o
                 .world_links()
@@ -861,6 +858,9 @@ impl App {
             }
             for (s, mesh, spot) in open {
                 if !self.show_specks && s.severity() == resin::IslandSeverity::Speck {
+                    continue;
+                }
+                if self.island_ignored.iter().any(|(id, low)| *id == o.id && low.distance(s.low - up) < 0.01) {
                     continue;
                 }
                 rows.push(IslandRow { id: o.id, rel: s.low - up, spot, mesh, shift });

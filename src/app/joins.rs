@@ -429,6 +429,16 @@ mod tests {
         assert!(app.supports[&id].loose.is_empty(), "the bridge is built");
         assert_eq!(open(&app).len(), 2, "a bridge between two floating parts holds neither");
 
+        // Ignoring the first block only takes it off the list: it still floats, so the bridge
+        // from it doesn't hold the second.
+        let rows = app.open_islands();
+        let first = rows.iter().min_by(|a, b| a.spot.low.z.total_cmp(&b.spot.low.z)).unwrap();
+        let second = rows.iter().map(|r| r.spot.low.z).fold(f32::MIN, f32::max);
+        app.island_ignored.push((id, first.rel));
+        let left: Vec<f32> = app.open_islands().iter().map(|r| r.spot.low.z).collect();
+        assert_eq!(left, [second], "only the ignored block leaves the list");
+        app.island_ignored.clear();
+
         // From the column's side up under the first block: that holds it, and through the
         // first bridge the second block too.
         let up = bridge(&app, Vec3::new(10.0, 5.0, 14.0), Vec3::X, Vec3::new(16.0, 5.0, 24.0), Vec3::NEG_Z);
