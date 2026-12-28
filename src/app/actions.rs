@@ -801,27 +801,66 @@ impl App {
     }
 
     /// The islands that still need a support, lowest first, in plate
-    /// position: not held by a support tip, not ignored, and no specks unless
-    /// *Show specks* is on.
+    /// position: not held by a support tip or a bridge placed by hand, not
+    /// ignored, and no specks unless *Show specks* is on.
     pub fn open_islands(&self) -> Vec<IslandRow> {
         let mut rows = Vec::new();
         for o in self.plate().objects.iter().filter(|o| o.visible) {
             let Some(c) = self.islands.get(&o.id) else { continue };
             let shift = Vec3::new(o.pos.x, o.pos.y, 0.0);
+            let built = self.supports.get(&o.id);
             // A touch point whose support couldn't be built holds nothing.
-            let failed: &[Vec3] = self.supports.get(&o.id).map(|s| s.failed_at.as_slice()).unwrap_or(&[]);
+            let failed: &[Vec3] = built.map(|s| s.failed_at.as_slice()).unwrap_or(&[]);
             let tips: Vec<Vec3> = o.world_points().iter().map(|t| t.pos).filter(|p| !failed.iter().any(|m| m.distance(*p) < 1e-3)).collect();
             // Known again by where it sits on the model: the first support lifts the model off the plate.
             let up = Vec3::Z * o.pos.z;
+            let mut open: Vec<(&supports::IslandSpot, u64, supports::IslandSpot)> = Vec::new();
             for (s, &mesh) in c.spots.iter().zip(&c.mesh_ids) {
-                if !self.show_specks && s.severity() == resin::IslandSeverity::Speck {
-                    continue;
-                }
                 if self.island_ignored.iter().any(|(id, low)| *id == o.id && low.distance(s.low - up) < 0.01) {
                     continue;
                 }
                 let spot = s.placed(shift);
                 if tips.iter().any(|t| spot.held_by(*t)) {
+                    continue;
+                }
+                open.push((s, mesh, spot));
+            }
+            // A bridge holds an island when one end is on the island's first layers, like a
+            // tip, and the other end is on something held: the rest of the model, or an island
+            // held already. Only an island's first layers are known, so an end anywhere over
+            // one that still floats counts as floating too. One that couldn't be built holds
+            // nothing.
+            let loose: &[usize] = built.map(|s| s.loose.as_slice()).unwrap_or(&[]);
+            let bridges: Vec<[Vec3; 2]> = o
+                .world_links()
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| !loose.contains(k))
+                .filter_map(|(_, l)| match *l {
+                    resin::links::SupportLink::Bridge { from, to, .. } => Some([Vec3::from(from), Vec3::from(to)]),
+                    _ => None,
+                })
+                .collect();
+            loop {
+                let held = (0..open.len()).find(|&i| {
+                    let on = |p: Vec3| open[i].2.held_by(p);
+                    let floating = |p: Vec3| {
+                        open.iter().any(|o| {
+                            let s = &o.2;
+                            s.held_by(p) || (p.z >= s.z0 - 0.3 && s.outline.iter().any(|r| p.x >= r[0] - 0.3 && p.x <= r[2] + 0.3 && p.y >= r[1] - 0.3 && p.y <= r[3] + 0.3))
+                        })
+                    };
+                    bridges.iter().any(|&[a, b]| (on(a) && !floating(b)) || (on(b) && !floating(a)))
+                });
+                match held {
+                    Some(i) => {
+                        open.remove(i);
+                    }
+                    None => break,
+                }
+            }
+            for (s, mesh, spot) in open {
+                if !self.show_specks && s.severity() == resin::IslandSeverity::Speck {
                     continue;
                 }
                 rows.push(IslandRow { id: o.id, rel: s.low - up, spot, mesh, shift });
