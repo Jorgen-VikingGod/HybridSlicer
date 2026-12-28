@@ -8,6 +8,13 @@ use crate::resin::supports::SupportPoint;
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use glam::{Mat4, Vec2 as V2};
 
+/// How far beside a model, in screen pixels, a press still takes hold of it.
+const GRAB_PX: f32 = 8.0;
+/// How far from a move arrow or rotation ring a press still takes hold of it.
+const HANDLE_GRAB_PX: f32 = 14.0;
+/// How far from a scale knob a press still takes hold of it.
+const KNOB_GRAB_PX: f32 = 14.0;
+
 const AXIS: [Color32; 3] = [
     Color32::from_rgb(232, 84, 76),
     Color32::from_rgb(94, 196, 120),
@@ -47,6 +54,34 @@ impl App {
             }
         }
         best.map(|b| (b.1, b.2, b.3))
+    }
+
+    /// Like `pick_at`, but a press just beside a model, on a thin part or an
+    /// edge, still finds it: when the pointer itself hits nothing, the points
+    /// around it are tried, nearest first, out to `GRAB_PX`.
+    fn pick_near(&self, rect: Rect, p: Pos2) -> Option<(u64, Vec3, Vec3)> {
+        self.pick_at(rect, p).or_else(|| {
+            [GRAB_PX * 0.5, GRAB_PX].iter().find_map(|r| {
+                (0..8).find_map(|k| {
+                    let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                    self.pick_at(rect, p + Vec2::new(a.cos(), a.sin()) * *r)
+                })
+            })
+        })
+    }
+
+    /// The move arrow or rotation ring under the pointer, the nearest when
+    /// two are close, for the move and rotate tools.
+    fn handle_at(&self, rect: Rect, p: Pos2) -> Option<usize> {
+        let center = self.selection_center()?;
+        let cs = self.to_screen(rect, center)?;
+        let len = self.handle_len();
+        let distance = |axis: usize| match self.tool {
+            Tool::Move => self.to_screen(rect, center + Vec3::AXES[axis] * len).map_or(f32::MAX, |es| dist_to_segment(p, cs, es)),
+            Tool::Rotate => self.ring_distance(rect, center, axis, p),
+            _ => f32::MAX,
+        };
+        (0..3).map(|axis| (axis, distance(axis))).filter(|(_, d)| *d < HANDLE_GRAB_PX).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(axis, _)| axis)
     }
 
     /// Like `pick_at`, but also says which triangle was hit.
@@ -390,7 +425,7 @@ impl App {
                             self.measure.clear();
                         }
                     }
-                    _ => match picked {
+                    _ => match picked.or_else(|| self.pick_near(rect, p)) {
                         Some((id, _, _)) => {
                             if add_select {
                                 if let Some(k) = self.selection.iter().position(|s| *s == id) {
@@ -552,31 +587,24 @@ impl App {
             if let Some(cs) = c {
                 match self.tool {
                     Tool::Move => {
-                        for axis in 0..3 {
-                            let e = center + Vec3::AXES[axis] * len;
-                            if let Some(es) = self.to_screen(rect, e) {
-                                if dist_to_segment(press, cs, es) < 8.0 {
-                                    self.push_undo();
-                                    let start_pos = self.selected().map(|o| o.pos).unwrap_or(Vec3::ZERO);
-                                    self.drag = Some(Drag::Axis { axis, start_pos, press });
-                                    return;
-                                }
-                            }
+                        if let Some(axis) = self.handle_at(rect, press) {
+                            self.push_undo();
+                            let start_pos = self.selected().map(|o| o.pos).unwrap_or(Vec3::ZERO);
+                            self.drag = Some(Drag::Axis { axis, start_pos, press });
+                            return;
                         }
                     }
                     Tool::Rotate => {
-                        for axis in 0..3 {
-                            if self.ring_distance(rect, center, axis, press) < 7.0 {
-                                self.push_undo();
-                                let start_rot = self.selected().map(|o| o.rot).unwrap_or(Quat::IDENTITY);
-                                let start_angle = self.ring_angle(rect, center, axis, press);
-                                self.drag = Some(Drag::Ring { axis, start_rot, start_angle });
-                                return;
-                            }
+                        if let Some(axis) = self.handle_at(rect, press) {
+                            self.push_undo();
+                            let start_rot = self.selected().map(|o| o.rot).unwrap_or(Quat::IDENTITY);
+                            let start_angle = self.ring_angle(rect, center, axis, press);
+                            self.drag = Some(Drag::Ring { axis, start_rot, start_angle });
+                            return;
                         }
                     }
                     Tool::Scale => {
-                        if (press - cs).length() < 10.0 {
+                        if (press - cs).length() < KNOB_GRAB_PX {
                             self.push_undo();
                             let start_scale = self.selected().map(|o| o.scale).unwrap_or(Vec3::ONE);
                             self.drag = Some(Drag::Size { axis: None, start_scale, press, length: 70.0 });
@@ -585,7 +613,7 @@ impl App {
                         for axis in 0..3 {
                             let e = center + Vec3::AXES[axis] * len;
                             if let Some(es) = self.to_screen(rect, e) {
-                                if (press - es).length() < 10.0 {
+                                if (press - es).length() < KNOB_GRAB_PX {
                                     self.push_undo();
                                     let start_scale = self.selected().map(|o| o.scale).unwrap_or(Vec3::ONE);
                                     let length = (es - cs).length().max(10.0);
@@ -599,9 +627,10 @@ impl App {
                 }
             }
         }
-        // Dragging a model slides it across the plate.
-        if self.tool == Tool::Move {
-            if let Some((id, hit, _)) = self.pick_at(rect, press) {
+        // Dragging a model, away from the handles, slides it across the plate,
+        // whichever of the move, rotate and scale tools is picked.
+        if matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Scale) {
+            if let Some((id, hit, _)) = self.pick_near(rect, press) {
                 if !self.is_selected(id) {
                     self.selection = vec![id];
                 }
@@ -797,7 +826,7 @@ impl App {
                 for axis in 0..3 {
                     let Some(es) = self.to_screen(rect, center + Vec3::AXES[axis] * len) else { continue };
                     let hot = matches!(self.drag, Some(Drag::Axis { axis: a, .. }) if a == axis)
-                        || hover.map(|h| dist_to_segment(h, cs, es) < 8.0).unwrap_or(false);
+                        || (self.drag.is_none() && hover.and_then(|h| self.handle_at(rect, h)) == Some(axis));
                     let c = if hot { Color32::WHITE } else { AXIS[axis] };
                     painter.line_segment([cs, es], Stroke::new(if hot { 3.5 } else { 2.5 }, c));
                     let dir = (es - cs).normalized();
@@ -814,9 +843,10 @@ impl App {
                 for axis in 0..3 {
                     let pts: Vec<Pos2> = self.ring_points(center, axis).iter().filter_map(|q| self.to_screen(rect, *q)).collect();
                     let hot = matches!(self.drag, Some(Drag::Ring { axis: a, .. }) if a == axis)
-                        || hover.map(|h| self.ring_distance(rect, center, axis, h) < 7.0).unwrap_or(false);
-                    let stroke = Stroke::new(if hot { 3.0 } else { 2.0 }, if hot { Color32::WHITE } else { AXIS[axis] });
-                    painter.add(egui::Shape::line(pts, stroke));
+                        || (self.drag.is_none() && hover.and_then(|h| self.handle_at(rect, h)) == Some(axis));
+                    // A dark edge keeps the ring easy to see against the model.
+                    painter.add(egui::Shape::line(pts.clone(), Stroke::new(if hot { 6.5 } else { 5.0 }, Color32::from_black_alpha(110))));
+                    painter.add(egui::Shape::line(pts, Stroke::new(if hot { 4.5 } else { 3.0 }, if hot { Color32::WHITE } else { AXIS[axis] })));
                 }
                 if let Some(o) = self.selected() {
                     let (rz, ry, rx) = o.rot.to_euler(glam::EulerRot::ZYX);
@@ -834,12 +864,12 @@ impl App {
             Tool::Scale => {
                 for axis in 0..3 {
                     let Some(es) = self.to_screen(rect, center + Vec3::AXES[axis] * len) else { continue };
-                    let hot = hover.map(|h| (h - es).length() < 10.0).unwrap_or(false);
+                    let hot = hover.map(|h| (h - es).length() < KNOB_GRAB_PX).unwrap_or(false);
                     let c = if hot { Color32::WHITE } else { AXIS[axis] };
                     painter.line_segment([cs, es], Stroke::new(2.0, c));
                     painter.rect_filled(Rect::from_center_size(es, Vec2::splat(11.0)), 2.0, c);
                 }
-                let hot = hover.map(|h| (h - cs).length() < 10.0).unwrap_or(false);
+                let hot = hover.map(|h| (h - cs).length() < KNOB_GRAB_PX).unwrap_or(false);
                 painter.rect_filled(Rect::from_center_size(cs, Vec2::splat(11.0)), 2.0, if hot { Color32::WHITE } else { CANVAS_DIM });
                 if let Some(o) = self.selected() {
                     if self.drag.is_some() {
@@ -1801,5 +1831,60 @@ impl App {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    /// A window without a screen, a 1000 by 800 view, and a 20 mm block in the
+    /// middle of the plate, selected.
+    fn block() -> (App, Rect, u64) {
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, crate::app::StartOptions { empty: true, no_session: true, ..Default::default() });
+        let mut o = PlateObject::new("block", crate::mesh::make_box(Vec3::splat(20.0)));
+        let (bx, by) = app.bed();
+        o.pos = Vec3::new(bx * 0.5, by * 0.5, 0.0);
+        o.drop_to_plate(0.0);
+        let id = o.id;
+        app.plate_mut().objects.push(o);
+        app.selection = vec![id];
+        (app, Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 800.0)), id)
+    }
+
+    #[test]
+    fn a_press_just_beside_a_model_still_takes_hold_of_it() {
+        let (app, rect, id) = block();
+        let (a, b) = app.plate().objects[0].world_bounds();
+        // The middle of the block's left side, on screen, and a point a few pixels beyond it.
+        let mid = (a + b) * 0.5;
+        let edge = app.to_screen(rect, Vec3::new(a.x, mid.y, mid.z)).unwrap();
+        let inside = app.to_screen(rect, mid).unwrap();
+        let out = (edge - inside).normalized();
+        let mut p = edge;
+        while app.pick_at(rect, p).is_some() {
+            p += out;
+        }
+        let beside = p + out * 3.0;
+        assert!(app.pick_at(rect, beside).is_none());
+        assert_eq!(app.pick_near(rect, beside).map(|h| h.0), Some(id));
+        // Far from it, nothing is taken.
+        assert!(app.pick_near(rect, p + out * (GRAB_PX + 4.0)).is_none());
+    }
+
+    #[test]
+    fn a_press_near_a_rotation_ring_takes_the_ring() {
+        let (mut app, rect, _) = block();
+        app.tool = Tool::Rotate;
+        let center = app.selection_center().unwrap();
+        // A point on the Z ring, on screen, and one 10 pixels off it, away from the middle.
+        let on = app.to_screen(rect, center + Vec3::new(1.0, 1.0, 0.0).normalize() * app.handle_len() * 1.05).unwrap();
+        let cs = app.to_screen(rect, center).unwrap();
+        let off = on + (on - cs).normalized() * 10.0;
+        assert!(app.ring_distance(rect, center, 2, off) > 7.0, "out of reach before");
+        assert_eq!(app.handle_at(rect, off), Some(2));
+        assert_eq!(app.handle_at(rect, off + (on - cs).normalized() * 20.0), None);
     }
 }
