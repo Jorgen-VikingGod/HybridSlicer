@@ -803,27 +803,66 @@ impl App {
     }
 
     /// The islands that still need a support, lowest first, in plate
-    /// position: not held by a support tip, not ignored, and no specks unless
-    /// *Show specks* is on.
+    /// position: not held by a support tip or a bridge placed by hand, not
+    /// ignored, and no specks unless *Show specks* is on.
     pub fn open_islands(&self) -> Vec<IslandRow> {
         let mut rows = Vec::new();
         for o in self.plate().objects.iter().filter(|o| o.visible) {
             let Some(c) = self.islands.get(&o.id) else { continue };
             let shift = Vec3::new(o.pos.x, o.pos.y, 0.0);
+            let built = self.supports.get(&o.id);
             // A touch point whose support couldn't be built holds nothing.
-            let failed: &[Vec3] = self.supports.get(&o.id).map(|s| s.failed_at.as_slice()).unwrap_or(&[]);
+            let failed: &[Vec3] = built.map(|s| s.failed_at.as_slice()).unwrap_or(&[]);
             let tips: Vec<Vec3> = o.world_points().iter().map(|t| t.pos).filter(|p| !failed.iter().any(|m| m.distance(*p) < 1e-3)).collect();
             // Known again by where it sits on the model: the first support lifts the model off the plate.
             let up = Vec3::Z * o.pos.z;
+            let mut open: Vec<(&supports::IslandSpot, u64, supports::IslandSpot)> = Vec::new();
             for (s, &mesh) in c.spots.iter().zip(&c.mesh_ids) {
+                let spot = s.placed(shift);
+                if tips.iter().any(|t| spot.held_by(*t)) {
+                    continue;
+                }
+                open.push((s, mesh, spot));
+            }
+            // A bridge holds an island when one end is on the island's first layers, like a
+            // tip, and the other end is on something held: the rest of the model, or an island
+            // held already. Only an island's first layers are known, so an end anywhere over
+            // one that still floats counts as floating too, specks and ignored ones included.
+            // One that couldn't be built holds nothing.
+            let loose: &[usize] = built.map(|s| s.loose.as_slice()).unwrap_or(&[]);
+            let bridges: Vec<[Vec3; 2]> = o
+                .world_links()
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| !loose.contains(k))
+                .filter_map(|(_, l)| match *l {
+                    resin::links::SupportLink::Bridge { from, to, .. } => Some([Vec3::from(from), Vec3::from(to)]),
+                    _ => None,
+                })
+                .collect();
+            loop {
+                let held = (0..open.len()).find(|&i| {
+                    let on = |p: Vec3| open[i].2.held_by(p);
+                    let floating = |p: Vec3| {
+                        open.iter().any(|o| {
+                            let s = &o.2;
+                            s.held_by(p) || (p.z >= s.z0 - 0.3 && s.outline.iter().any(|r| p.x >= r[0] - 0.3 && p.x <= r[2] + 0.3 && p.y >= r[1] - 0.3 && p.y <= r[3] + 0.3))
+                        })
+                    };
+                    bridges.iter().any(|&[a, b]| (on(a) && !floating(b)) || (on(b) && !floating(a)))
+                });
+                match held {
+                    Some(i) => {
+                        open.remove(i);
+                    }
+                    None => break,
+                }
+            }
+            for (s, mesh, spot) in open {
                 if !self.show_specks && s.severity() == resin::IslandSeverity::Speck {
                     continue;
                 }
                 if self.island_ignored.iter().any(|(id, low)| *id == o.id && low.distance(s.low - up) < 0.01) {
-                    continue;
-                }
-                let spot = s.placed(shift);
-                if tips.iter().any(|t| spot.held_by(*t)) {
                     continue;
                 }
                 rows.push(IslandRow { id: o.id, rel: s.low - up, spot, mesh, shift });
@@ -936,6 +975,20 @@ impl App {
         }));
         self.support_placed_with.insert(id, supports::placement_key(&process));
         points.len()
+    }
+
+    /// The models the support buttons act on: every selected model on the
+    /// plate when `shown` is one of them, otherwise only `shown`.
+    pub fn support_targets(&self, shown: u64) -> Vec<u64> {
+        if !self.is_selected(shown) {
+            return vec![shown];
+        }
+        self.selection.iter().copied().filter(|id| self.plate().objects.iter().any(|o| o.id == *id)).collect()
+    }
+
+    /// [`auto_support`](Self::auto_support) for each of `ids`; how many supports were placed in all.
+    pub fn auto_support_each(&mut self, ids: &[u64]) -> usize {
+        ids.iter().map(|id| self.auto_support(*id)).sum()
     }
 
     pub fn auto_support_all(&mut self) {
@@ -2051,5 +2104,29 @@ mod tests {
         app.mode = crate::app::Mode::Resin;
         app.arrange_now(&ctx);
         assert!((space(&app) - 0.5).abs() < 1e-3, "{}", space(&app));
+    }
+
+    #[test]
+    fn the_support_buttons_place_supports_on_every_selected_model() {
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, crate::app::StartOptions { empty: true, no_session: true, ..Default::default() });
+        app.mode = crate::app::Mode::Resin;
+        let mut ids = Vec::new();
+        for x in [40.0, 90.0, 140.0] {
+            let mut o = PlateObject::new("slab", crate::mesh::make_box(Vec3::new(20.0, 20.0, 3.0)));
+            o.pos = Vec3::new(x, 60.0, 0.0);
+            ids.push(o.id);
+            app.plate_mut().objects.push(o);
+        }
+        let count = |app: &App, id: u64| app.plate().objects.iter().find(|o| o.id == id).unwrap().support_points.len();
+        app.selection = vec![ids[0], ids[1]];
+        let targets = app.support_targets(ids[0]);
+        assert_eq!(targets, vec![ids[0], ids[1]]);
+        let placed = app.auto_support_each(&targets);
+        assert!(count(&app, ids[0]) > 0 && count(&app, ids[1]) > 0, "both selected slabs get supports");
+        assert_eq!(placed, count(&app, ids[0]) + count(&app, ids[1]));
+        assert_eq!(count(&app, ids[2]), 0, "the slab left out of the selection gets none");
+        // A model shown but not selected is the only one the buttons act on.
+        assert_eq!(app.support_targets(ids[2]), vec![ids[2]]);
     }
 }

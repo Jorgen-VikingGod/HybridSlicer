@@ -1055,7 +1055,8 @@ fn support_paths(sup: &SupportLayer, job: &FdmJob, g: LayerGeom, around: &Suppor
                     _ => body,
                 };
                 let bound = EdgeIndex::new(&body);
-                let angle = if g.index % 2 == 0 { 0.0 } else { PI / 2.0 };
+                // Plain lines keep one direction so each stands on the one below.
+                let angle = if base == crate::profiles::SupportBase::Crossed && g.index % 2 == 1 { PI / 2.0 } else { 0.0 };
                 let rows = infill::lines(&body, angle, spacing.max(w), 0.0);
                 infill::zigzag(rows, &bound, spacing.max(w) * 2.5, DVec2::ZERO)
             }

@@ -383,6 +383,77 @@ mod tests {
     }
 
     #[test]
+    fn a_bridge_from_the_model_holds_the_islands_it_reaches() {
+        // A column held by four supports, and two blocks floating beside it, each higher than
+        // the one before.
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, crate::app::StartOptions { empty: true, no_session: true, ..Default::default() });
+        app.mode = crate::app::Mode::Resin;
+        app.resin_process = crate::profiles::ResinProcess { bracing: crate::profiles::Bracing::Off, raft: false, support_auto_size: false, ..Default::default() };
+        let mut mesh = crate::mesh::make_box(Vec3::new(10.0, 10.0, 20.0));
+        for (x, z) in [(13.0, 24.0), (26.0, 30.0)] {
+            mesh.append(&crate::mesh::make_box(Vec3::new(10.0, 10.0, 4.0)).transformed(&glam::Mat4::from_translation(Vec3::new(x, 0.0, z))));
+        }
+        let mut o = PlateObject::new("column", mesh);
+        o.pos = Vec3::new(60.0, 60.0, 0.0);
+        o.drop_to_plate(10.0);
+        let id = o.id;
+        app.plate_mut().objects.push(o);
+        // Plate position of a spot given from the column's corner.
+        let at = |app: &App, p: Vec3| {
+            let (lo, _) = app.plate().objects[0].world_bounds();
+            lo + p
+        };
+        for (x, y) in [(2.0, 2.0), (8.0, 2.0), (2.0, 8.0), (8.0, 8.0)] {
+            let p = at(&app, Vec3::new(x, y, 0.0));
+            app.add_point_no_undo(id, p, Vec3::NEG_Z);
+        }
+        let started = std::time::Instant::now();
+        while app.refresh_islands() || !app.islands.contains_key(&id) {
+            assert!(started.elapsed().as_secs() < 60, "the islands should be found");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        app.refresh_supports();
+        let open = |app: &App| app.open_islands().iter().map(|r| r.spot.low.x.round() as i32).collect::<Vec<_>>();
+        assert_eq!(open(&app).len(), 2, "both blocks float: {:?}", open(&app));
+
+        let bridge = |app: &App, a: Vec3, na: Vec3, b: Vec3, nb: Vec3| {
+            let inv = app.plate().objects[0].matrix().inverse();
+            SupportLink::Bridge { from: inv.transform_point3(at(app, a)).to_array(), from_normal: na.to_array(), to: inv.transform_point3(at(app, b)).to_array(), to_normal: nb.to_array() }
+        };
+        // From the side of the first block up under the second: neither stands on anything.
+        let between = bridge(&app, Vec3::new(23.0, 5.0, 26.0), Vec3::X, Vec3::new(29.0, 5.0, 30.0), Vec3::NEG_Z);
+        app.add_link(&ctx, id, between);
+        app.refresh_supports();
+        assert_eq!(app.plate().objects[0].support_links.len(), 1);
+        assert!(app.supports[&id].loose.is_empty(), "the bridge is built");
+        assert_eq!(open(&app).len(), 2, "a bridge between two floating parts holds neither");
+
+        // Ignoring the first block only takes it off the list: it still floats, so the bridge
+        // from it doesn't hold the second.
+        let rows = app.open_islands();
+        let first = rows.iter().min_by(|a, b| a.spot.low.z.total_cmp(&b.spot.low.z)).unwrap();
+        let second = rows.iter().map(|r| r.spot.low.z).fold(f32::MIN, f32::max);
+        app.island_ignored.push((id, first.rel));
+        let left: Vec<f32> = app.open_islands().iter().map(|r| r.spot.low.z).collect();
+        assert_eq!(left, [second], "only the ignored block leaves the list");
+        app.island_ignored.clear();
+
+        // From the column's side up under the first block: that holds it, and through the
+        // first bridge the second block too.
+        let up = bridge(&app, Vec3::new(10.0, 5.0, 14.0), Vec3::X, Vec3::new(16.0, 5.0, 24.0), Vec3::NEG_Z);
+        app.add_link(&ctx, id, up);
+        app.refresh_supports();
+        assert_eq!(app.plate().objects[0].support_links.len(), 2);
+        assert!(app.supports[&id].loose.is_empty());
+        assert!(open(&app).is_empty(), "both blocks are held now: {:?}", open(&app));
+
+        // A bridge that couldn't be built holds nothing.
+        app.supports.get_mut(&id).unwrap().loose = vec![1];
+        assert_eq!(open(&app).len(), 2);
+    }
+
+    #[test]
     fn what_has_no_clear_way_is_not_placed_and_leaves_no_undo_step() {
         let (mut app, ctx, id) = table();
         let steps = app.undo.len();
