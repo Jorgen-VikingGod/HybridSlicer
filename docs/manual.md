@@ -92,7 +92,7 @@ HybridSlicer slices models for **filament (FDM)** printers and **resin (MSLA)** 
 
 ![Tools down the left side of the plate: move, turn, resize, lay flat, cut, support point, measure and paint](manual/images/fdm-prepare.png)
 
-- **Move, Turn, Resize** (keys M, R, S): drag the arrows or rings on the model, or type exact values in the **Placement** card (*Position*, *Turn*, *Size*). *Keep proportions* scales evenly; *Actual size* goes back to 100%.
+- **Move, Turn, Resize** (keys M, R, S): drag the arrows or rings on the model (a press a little beside one still takes it), or type exact values in the **Placement** card (*Position*, *Turn*, *Size*). *Keep proportions* scales evenly; *Actual size* goes back to 100%. With any of the three, dragging the model itself, away from its arrows and rings, slides it across the plate; a press a few pixels beside a thin part still takes hold of it.
 - **Lay a face flat** (F): click a face, and the model turns so that face lies on the plate. ![Lay flat tool](manual/images/fdm-lay-flat.png)
 - **Cut** (C): slices the selected models with a plane across X, Y or Z, at the position you set; useful to split a big model or to print it flat. *Lay the cut faces on the plate* turns each piece onto its cut face. *Find room for the pieces* places them in free space; turned off, they stay where the model was, just apart. Only the pieces move, never the rest of the plate.
   ![Cut tool](manual/images/fdm-cut.png)
