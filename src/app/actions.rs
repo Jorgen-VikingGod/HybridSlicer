@@ -975,6 +975,20 @@ impl App {
         points.len()
     }
 
+    /// The models the support buttons act on: every selected model on the
+    /// plate when `shown` is one of them, otherwise only `shown`.
+    pub fn support_targets(&self, shown: u64) -> Vec<u64> {
+        if !self.is_selected(shown) {
+            return vec![shown];
+        }
+        self.selection.iter().copied().filter(|id| self.plate().objects.iter().any(|o| o.id == *id)).collect()
+    }
+
+    /// [`auto_support`](Self::auto_support) for each of `ids`; how many supports were placed in all.
+    pub fn auto_support_each(&mut self, ids: &[u64]) -> usize {
+        ids.iter().map(|id| self.auto_support(*id)).sum()
+    }
+
     pub fn auto_support_all(&mut self) {
         let ids: Vec<u64> = self.plate().objects.iter().map(|o| o.id).collect();
         for id in ids {
@@ -2059,5 +2073,29 @@ mod tests {
         // Nor does one 2 mm away.
         let off = spot + Vec3::new(2.0, 0.0, 0.0);
         assert_eq!(still_unheld(&[spot], &[spot, off]), vec![spot]);
+    }
+
+    #[test]
+    fn the_support_buttons_place_supports_on_every_selected_model() {
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, crate::app::StartOptions { empty: true, no_session: true, ..Default::default() });
+        app.mode = crate::app::Mode::Resin;
+        let mut ids = Vec::new();
+        for x in [40.0, 90.0, 140.0] {
+            let mut o = PlateObject::new("slab", crate::mesh::make_box(Vec3::new(20.0, 20.0, 3.0)));
+            o.pos = Vec3::new(x, 60.0, 0.0);
+            ids.push(o.id);
+            app.plate_mut().objects.push(o);
+        }
+        let count = |app: &App, id: u64| app.plate().objects.iter().find(|o| o.id == id).unwrap().support_points.len();
+        app.selection = vec![ids[0], ids[1]];
+        let targets = app.support_targets(ids[0]);
+        assert_eq!(targets, vec![ids[0], ids[1]]);
+        let placed = app.auto_support_each(&targets);
+        assert!(count(&app, ids[0]) > 0 && count(&app, ids[1]) > 0, "both selected slabs get supports");
+        assert_eq!(placed, count(&app, ids[0]) + count(&app, ids[1]));
+        assert_eq!(count(&app, ids[2]), 0, "the slab left out of the selection gets none");
+        // A model shown but not selected is the only one the buttons act on.
+        assert_eq!(app.support_targets(ids[2]), vec![ids[2]]);
     }
 }
