@@ -314,7 +314,8 @@ impl App {
         self.push_undo();
         let (bx, by) = self.bed();
         let areas = self.exclude_areas();
-        if !crate::scene::arrange_avoiding(&mut self.plates[self.active].objects, Vec2::new(bx, by), 5.0, &areas) {
+        let gap = self.arrange_gap();
+        if !crate::scene::arrange_avoiding(&mut self.plates[self.active].objects, Vec2::new(bx, by), gap, &areas) {
             self.toast(ctx, ToastKind::Warn, crate::i18n::tr("Not everything fits on this plate. Try adding another plate."));
         }
     }
@@ -329,7 +330,8 @@ impl App {
         let (bx, by) = self.bed();
         let areas = self.exclude_areas();
         let chosen = self.selection.clone();
-        if !crate::scene::arrange_chosen(&mut self.plates[self.active].objects, &chosen, Vec2::new(bx, by), 5.0, &areas) {
+        let gap = self.arrange_gap();
+        if !crate::scene::arrange_chosen(&mut self.plates[self.active].objects, &chosen, Vec2::new(bx, by), gap, &areas) {
             self.toast(ctx, ToastKind::Warn, crate::i18n::tr("Not everything fits on this plate. Try adding another plate."));
         }
     }
@@ -1734,6 +1736,8 @@ struct Session {
     resin_process_base: Option<ResinProcess>,
     resin_mat: Option<ResinMaterial>,
     layout: Option<super::dock::SavedLayout>,
+    /// The space arranging leaves between models: for filament, then resin.
+    arrange_gap: Option<[f32; 2]>,
 }
 
 impl App {
@@ -1756,6 +1760,7 @@ impl App {
             resin_process_base: Some(self.resin_process_base.clone()),
             resin_mat: Some(self.resin_mat.clone()),
             layout: Some(self.layout.to_saved()),
+            arrange_gap: Some(self.arrange_gap),
         };
         if let Ok(text) = serde_json::to_string_pretty(&s) {
             let _ = crate::save::write_private(&config_dir().join("session.json"), text.as_bytes());
@@ -1800,6 +1805,9 @@ impl App {
         }
         if let Some(l) = &s.layout {
             self.layout = super::dock::DockLayout::from_saved(l);
+        }
+        if let Some(g) = s.arrange_gap {
+            self.arrange_gap = g.map(|v| v.clamp(0.0, 50.0));
         }
     }
 }
@@ -2073,6 +2081,29 @@ mod tests {
         // Nor does one 2 mm away.
         let off = spot + Vec3::new(2.0, 0.0, 0.0);
         assert_eq!(still_unheld(&[spot], &[spot, off]), vec![spot]);
+    }
+
+    #[test]
+    fn arranging_leaves_the_space_asked_for_in_each_mode() {
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, crate::app::StartOptions { empty: true, no_session: true, ..Default::default() });
+        for x in [10.0, 150.0] {
+            let mut o = PlateObject::new("block", crate::mesh::make_box(Vec3::new(20.0, 20.0, 5.0)));
+            o.pos = Vec3::new(x, 60.0, 0.0);
+            app.plate_mut().objects.push(o);
+        }
+        let space = |app: &App| {
+            let (a, b) = app.plate().objects[0].world_bounds();
+            let (c, d) = app.plate().objects[1].world_bounds();
+            (c.x - b.x).max(a.x - d.x)
+        };
+        app.arrange_gap = [7.0, 0.5];
+        app.mode = crate::app::Mode::Filament;
+        app.arrange_now(&ctx);
+        assert!((space(&app) - 7.0).abs() < 1e-3, "{}", space(&app));
+        app.mode = crate::app::Mode::Resin;
+        app.arrange_now(&ctx);
+        assert!((space(&app) - 0.5).abs() < 1e-3, "{}", space(&app));
     }
 
     #[test]
