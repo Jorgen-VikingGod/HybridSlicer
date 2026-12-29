@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>HybridSlicer apt repository</title>
+<body style="font:16px/1.5 system-ui;max-width:46rem;margin:2rem auto;padding:0 1rem">
+<h1>HybridSlicer apt repository</h1>
+<p>For Debian, Ubuntu and relatives on 64-bit PCs. Run:</p>
+<pre>sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://jorgen-vikinggod.github.io/HybridSlicer/hybridslicer.gpg \
+  | sudo tee /etc/apt/keyrings/hybridslicer.gpg &gt;/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/hybridslicer.gpg] https://jorgen-vikinggod.github.io/HybridSlicer stable main" \
+  | sudo tee /etc/apt/sources.list.d/hybridslicer.list
+sudo apt update
+sudo apt install hybridslicer</pre>
+<p>Updates then come with the rest of your system.</p>
+<p>HybridSlicer was called HybridSliceCraft up to version 0.29, and its package
+<code>hybridslicecraft</code> (up to 0.28 <code>hybrid-slice-craft</code>). If you have one of those, the
+next <code>sudo apt upgrade</code> installs <code>hybridslicer</code> in its place, once your apt source
+names this address (<code>sudo sed -i 's#github.io/HybridSliceCraft#github.io/HybridSlicer#'
+/etc/apt/sources.list.d/*.list</code>); afterwards <code>sudo apt remove hybridslicecraft hybrid-slice-craft</code> clears
+away the empty packages that did it.</p>
+<p><a href="https://github.com/Jorgen-VikingGod/HybridSlicer">Project page</a></p>
