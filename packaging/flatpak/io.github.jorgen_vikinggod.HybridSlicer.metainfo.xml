@@ -67,6 +67,12 @@
     <display_length compare="ge">1000</display_length>
   </requires>
   <releases>
+    <release version="0.39.0" date="2026-12-29">
+      <description>
+        <p>The space between models can be set when the plate is arranged, separately for filament and resin. The resin support buttons act on every selected model. Models, move arrows, rotation rings and scale knobs are easier to grab, and a model can be slid across the plate with the turn and resize tools too. Printer instructions for the same model and settings are exactly the same as in 0.38.0.</p>
+      </description>
+      <url>https://github.com/Jorgen-VikingGod/HybridSlicer/releases/tag/v0.39.0</url>
+    </release>
     <release version="0.38.0" date="2026-12-28">
       <description>
         <p>Filament supports now hold up curved and sloped undersides at any layer height, and their lines stack into thin walls that are easy to snap off; the old pattern stays as Crossed lines. In resin prints, a bridge placed by hand takes the island it holds off the list, and the Light tab is now called Lift. Printer instructions change for filament prints with supports; all others are exactly the same as in 0.37.0.</p>
