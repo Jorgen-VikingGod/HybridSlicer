@@ -964,12 +964,12 @@ impl App {
             (self.fdm_printer.bed_x, self.fdm_printer.bed_y)
         }
     }
-    /// Parts of the bed nothing may sit on.
     /// The space between models that arranging leaves for the current mode, in mm.
     pub fn arrange_gap(&self) -> f32 {
         self.arrange_gap[usize::from(self.resin())].max(0.0)
     }
 
+    /// Parts of the bed nothing may sit on.
     pub fn exclude_areas(&self) -> Vec<[f32; 4]> {
         if self.resin() { Vec::new() } else { self.fdm_printer.exclude_areas.clone() }
     }

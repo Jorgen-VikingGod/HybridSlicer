@@ -57,17 +57,50 @@ impl App {
     }
 
     /// Like `pick_at`, but a press just beside a model, on a thin part or an
-    /// edge, still finds it: when the pointer itself hits nothing, the points
-    /// around it are tried, nearest first, out to `GRAB_PX`.
-    fn pick_near(&self, rect: Rect, p: Pos2) -> Option<(u64, Vec3, Vec3)> {
-        self.pick_at(rect, p).or_else(|| {
-            [GRAB_PX * 0.5, GRAB_PX].iter().find_map(|r| {
-                (0..8).find_map(|k| {
-                    let a = k as f32 * std::f32::consts::FRAC_PI_4;
-                    self.pick_at(rect, p + Vec2::new(a.cos(), a.sin()) * *r)
+    /// edge, still finds it: when the pointer itself hits nothing, the model
+    /// nearest to it on screen is taken, out to `GRAB_PX`. Also gives the spot
+    /// on the model that is nearest.
+    fn pick_near(&self, rect: Rect, p: Pos2) -> Option<(u64, Vec3)> {
+        if let Some((id, hit, _)) = self.pick_at(rect, p) {
+            return Some((id, hit));
+        }
+        // One pass over the triangles: a ray for every point around the pointer
+        // would go over all of them each time, too slow for a big model.
+        let view = self.camera.view_proj();
+        let mut reach = GRAB_PX;
+        let mut best = None;
+        for obj in self.plate().objects.iter().filter(|o| o.visible) {
+            let m = obj.matrix();
+            let to_clip = view * m;
+            // Where each corner is on screen, and how deep; none behind the camera.
+            let corners: Vec<Option<(Pos2, f32)>> = obj
+                .mesh
+                .v
+                .iter()
+                .map(|v| {
+                    let c = to_clip * v.extend(1.0);
+                    (c.w > 1e-4).then(|| (Pos2::new(rect.left() + (c.x / c.w * 0.5 + 0.5) * rect.width(), rect.top() + (0.5 - c.y / c.w * 0.5) * rect.height()), c.w))
                 })
-            })
-        })
+                .collect();
+            for tri in &obj.mesh.t {
+                for (i, k) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+                    let (Some((a, wa)), Some((b, wb))) = (corners[i as usize], corners[k as usize]) else { continue };
+                    if a.x.min(b.x) > p.x + reach || a.x.max(b.x) < p.x - reach || a.y.min(b.y) > p.y + reach || a.y.max(b.y) < p.y - reach {
+                        continue;
+                    }
+                    let ab = b - a;
+                    let s = ((p - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
+                    let d = (a + ab * s - p).length();
+                    if d < reach {
+                        reach = d;
+                        // Halfway on screen is not halfway along the edge: the far half looks shorter.
+                        let along = s * wa / ((1.0 - s) * wb + s * wa);
+                        best = Some((obj.id, m.transform_point3(obj.mesh.v[i as usize].lerp(obj.mesh.v[k as usize], along))));
+                    }
+                }
+            }
+        }
+        best
     }
 
     /// The move arrow or rotation ring under the pointer, the nearest when
@@ -82,6 +115,22 @@ impl App {
             _ => f32::MAX,
         };
         (0..3).map(|axis| (axis, distance(axis))).filter(|(_, d)| *d < HANDLE_GRAB_PX).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(axis, _)| axis)
+    }
+
+    /// The scale knob under the pointer, the nearest when several are close:
+    /// `Some(None)` is the one in the middle, `Some(Some(axis))` one at an end.
+    fn knob_at(&self, rect: Rect, p: Pos2) -> Option<Option<usize>> {
+        let center = self.selection_center()?;
+        let len = self.handle_len();
+        [None, Some(0), Some(1), Some(2)]
+            .into_iter()
+            .filter_map(|knob| {
+                let at = center + knob.map_or(Vec3::ZERO, |axis: usize| Vec3::AXES[axis] * len);
+                Some((knob, (p - self.to_screen(rect, at)?).length()))
+            })
+            .filter(|(_, d)| *d < KNOB_GRAB_PX)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(knob, _)| knob)
     }
 
     /// Like `pick_at`, but also says which triangle was hit.
@@ -425,8 +474,8 @@ impl App {
                             self.measure.clear();
                         }
                     }
-                    _ => match picked.or_else(|| self.pick_near(rect, p)) {
-                        Some((id, _, _)) => {
+                    _ => match picked.map(|h| h.0).or_else(|| self.pick_near(rect, p).map(|h| h.0)) {
+                        Some(id) => {
                             if add_select {
                                 if let Some(k) = self.selection.iter().position(|s| *s == id) {
                                     self.selection.remove(k);
@@ -604,23 +653,13 @@ impl App {
                         }
                     }
                     Tool::Scale => {
-                        if (press - cs).length() < KNOB_GRAB_PX {
+                        if let Some(axis) = self.knob_at(rect, press) {
                             self.push_undo();
                             let start_scale = self.selected().map(|o| o.scale).unwrap_or(Vec3::ONE);
-                            self.drag = Some(Drag::Size { axis: None, start_scale, press, length: 70.0 });
+                            let end = axis.and_then(|k| self.to_screen(rect, center + Vec3::AXES[k] * len));
+                            let length = end.map_or(70.0, |es| (es - cs).length().max(10.0));
+                            self.drag = Some(Drag::Size { axis, start_scale, press, length });
                             return;
-                        }
-                        for axis in 0..3 {
-                            let e = center + Vec3::AXES[axis] * len;
-                            if let Some(es) = self.to_screen(rect, e) {
-                                if (press - es).length() < KNOB_GRAB_PX {
-                                    self.push_undo();
-                                    let start_scale = self.selected().map(|o| o.scale).unwrap_or(Vec3::ONE);
-                                    let length = (es - cs).length().max(10.0);
-                                    self.drag = Some(Drag::Size { axis: Some(axis), start_scale, press, length });
-                                    return;
-                                }
-                            }
                         }
                     }
                     _ => {}
@@ -630,14 +669,18 @@ impl App {
         // Dragging a model, away from the handles, slides it across the plate,
         // whichever of the move, rotate and scale tools is picked.
         if matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Scale) {
-            if let Some((id, hit, _)) = self.pick_near(rect, press) {
+            if let Some((id, hit)) = self.pick_near(rect, press) {
                 if !self.is_selected(id) {
                     self.selection = vec![id];
                 }
                 self.push_undo();
-                // The drag plane stays at the height of the grab point.
+                // The drag plane stays at the height of the grab point. Where the
+                // pointer meets it counts, not the grab point, which can be a few
+                // pixels away: the model would jump by that much.
+                let (o, d) = self.ray_at(rect, press);
+                let grab = if d.z.abs() < 1e-4 { hit } else { o + d * ((hit.z - o.z) / d.z) };
                 let pos = self.selected().map(|o| o.pos).unwrap_or(hit);
-                self.drag = Some(Drag::Plane { offset: pos - hit });
+                self.drag = Some(Drag::Plane { offset: pos - grab });
                 self.drag_plane_z = hit.z;
             }
         }
@@ -862,14 +905,20 @@ impl App {
                 }
             }
             Tool::Scale => {
+                // The knob being dragged, or else the one a press here would take.
+                let hot_knob = match self.drag {
+                    Some(Drag::Size { axis, .. }) => Some(axis),
+                    Some(_) => None,
+                    None => hover.and_then(|h| self.knob_at(rect, h)),
+                };
                 for axis in 0..3 {
                     let Some(es) = self.to_screen(rect, center + Vec3::AXES[axis] * len) else { continue };
-                    let hot = hover.map(|h| (h - es).length() < KNOB_GRAB_PX).unwrap_or(false);
+                    let hot = hot_knob == Some(Some(axis));
                     let c = if hot { Color32::WHITE } else { AXIS[axis] };
                     painter.line_segment([cs, es], Stroke::new(2.0, c));
                     painter.rect_filled(Rect::from_center_size(es, Vec2::splat(11.0)), 2.0, c);
                 }
-                let hot = hover.map(|h| (h - cs).length() < KNOB_GRAB_PX).unwrap_or(false);
+                let hot = hot_knob == Some(None);
                 painter.rect_filled(Rect::from_center_size(cs, Vec2::splat(11.0)), 2.0, if hot { Color32::WHITE } else { CANVAS_DIM });
                 if let Some(o) = self.selected() {
                     if self.drag.is_some() {
@@ -1872,6 +1921,98 @@ mod tests {
         assert_eq!(app.pick_near(rect, beside).map(|h| h.0), Some(id));
         // Far from it, nothing is taken.
         assert!(app.pick_near(rect, p + out * (GRAB_PX + 4.0)).is_none());
+    }
+
+    #[test]
+    fn a_speck_is_found_from_every_side() {
+        let (mut app, rect, _) = block();
+        // A speck, a pixel or two wide on screen, in place of the block.
+        let mut o = PlateObject::new("speck", crate::mesh::make_box(Vec3::splat(0.6)));
+        o.pos = app.plate().objects[0].pos;
+        let id = o.id;
+        app.plate_mut().objects = vec![o];
+        let (a, b) = app.plate().objects[0].world_bounds();
+        let at = app.to_screen(rect, (a + b) * 0.5).unwrap();
+        assert_eq!(app.pick_at(rect, at).map(|h| h.0), Some(id));
+        for k in 0..32 {
+            let turn = k as f32 / 32.0 * std::f32::consts::TAU;
+            let p = at + Vec2::new(turn.cos(), turn.sin()) * 6.0;
+            assert_eq!(app.pick_near(rect, p).map(|h| h.0), Some(id), "direction {k}");
+        }
+    }
+
+    #[test]
+    fn of_two_models_the_nearer_one_is_taken() {
+        let (mut app, rect, _) = block();
+        // Two flat plates 4 mm apart, seen from above so the gap shows.
+        app.camera.yaw = 0.0;
+        app.camera.pitch = 1.5;
+        let at = app.plate().objects[0].pos;
+        let plates = [0.0, 24.0].map(|x| {
+            let mut o = PlateObject::new("plate", crate::mesh::make_box(Vec3::new(20.0, 20.0, 1.0)));
+            o.pos = at + Vec3::new(x, 0.0, 0.0);
+            o
+        });
+        let (first, second) = (plates[0].id, plates[1].id);
+        app.plate_mut().objects = plates.into();
+        let (a, b) = app.plate().objects[0].world_bounds();
+        let mid = (a + b) * 0.5;
+        // Walk across the gap between the two on screen, and take the points that hit neither.
+        let from = app.to_screen(rect, mid).unwrap();
+        let to = app.to_screen(rect, mid + Vec3::new(24.0, 0.0, 0.0)).unwrap();
+        let steps = ((to - from).length() * 4.0) as usize;
+        let gap: Vec<Pos2> = (0..=steps).map(|i| from + (to - from) * (i as f32 / steps as f32)).filter(|p| app.pick_at(rect, *p).is_none()).collect();
+        assert!(gap.len() > 8, "a gap shows between the two: {}", gap.len());
+        assert_eq!(app.pick_near(rect, gap[1]).map(|h| h.0), Some(first));
+        assert_eq!(app.pick_near(rect, gap[gap.len() - 2]).map(|h| h.0), Some(second));
+    }
+
+    #[test]
+    fn a_model_grabbed_from_beside_it_does_not_jump() {
+        let (mut app, rect, _) = block();
+        app.tool = Tool::Move;
+        let (a, b) = app.plate().objects[0].world_bounds();
+        let inside = app.to_screen(rect, (a + b) * 0.5).unwrap();
+        // The first spot around the block that is just off it and away from the arrows.
+        let press = (0..64)
+            .filter_map(|k| {
+                let turn = k as f32 / 64.0 * std::f32::consts::TAU;
+                let out = Vec2::new(turn.cos(), turn.sin());
+                let mut p = inside;
+                while app.pick_at(rect, p).is_some() {
+                    p += out;
+                }
+                let p = p + out * 4.0;
+                (app.handle_at(rect, p).is_none() && app.pick_near(rect, p).is_some()).then_some(p)
+            })
+            .next()
+            .unwrap();
+        let before = app.plate().objects[0].pos;
+        app.begin_drag(rect, press);
+        let drag = app.drag.unwrap();
+        assert!(matches!(drag, Drag::Plane { .. }));
+        app.apply_drag(rect, drag, press, false);
+        assert!((app.plate().objects[0].pos - before).length() < 1e-2, "{before} to {}", app.plate().objects[0].pos);
+    }
+
+    #[test]
+    fn of_two_scale_knobs_the_nearer_one_is_taken() {
+        let (mut app, rect, _) = block();
+        app.tool = Tool::Scale;
+        let center = app.selection_center().unwrap();
+        // Turn the view until the X and Y knobs are close, with both in reach between them.
+        app.camera.yaw = std::f32::consts::FRAC_PI_4;
+        app.camera.pitch = 0.05;
+        let end = |app: &App, axis: usize| app.to_screen(rect, center + Vec3::AXES[axis] * app.handle_len()).unwrap();
+        let (x, y) = (end(&app, 0), end(&app, 1));
+        for (near, far, axis) in [(x, y, 0), (y, x, 1)] {
+            let p = near + (far - near) * 0.45;
+            app.drag = None;
+            assert!((p - far).length() < KNOB_GRAB_PX, "both are in reach");
+            assert_eq!(app.knob_at(rect, p), Some(Some(axis)));
+            app.begin_drag(rect, p);
+            assert!(matches!(app.drag, Some(Drag::Size { axis: Some(k), .. }) if k == axis));
+        }
     }
 
     #[test]
