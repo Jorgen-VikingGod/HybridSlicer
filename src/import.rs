@@ -268,6 +268,12 @@ impl Reader<'_> {
         let n = parse_num(&t)?;
         Some(if t.trim().ends_with('%') { n / 100.0 * nozzle } else { n })
     }
+    /// An acceleration that may be given as a percentage of another one.
+    fn accel(&mut self, key: &str, whole: f32) -> Option<f32> {
+        let t = self.text(key)?;
+        let n = parse_num(&t)?;
+        Some(if t.trim().ends_with('%') { n / 100.0 * whole } else { n })
+    }
     fn flag(&mut self, key: &str) -> Option<bool> {
         match self.text(key)?.trim().to_lowercase().as_str() {
             "1" | "true" | "yes" => Some(true),
@@ -888,15 +894,28 @@ fn process(r: &mut Reader, name: &str) -> FdmProcess {
         }
     }
     // Acceleration
-    set!(r, p.accel_default, "default_acceleration", num);
+    // Zero there leaves the acceleration to the printer; ours needs a value, so it keeps its own.
+    if let Some(v) = r.num("default_acceleration").filter(|v| *v > 0.0) {
+        p.accel_default = v;
+    }
+    // For the others zero means the default acceleration, there as here.
+    let base = p.accel_default;
     set!(r, p.accel_outer, "outer_wall_acceleration", num);
     set!(r, p.accel_inner, "inner_wall_acceleration", num);
-    set!(r, p.accel_infill, "sparse_infill_acceleration", num);
-    set!(r, p.accel_solid, "internal_solid_infill_acceleration", num);
     set!(r, p.accel_top, "top_surface_acceleration", num);
-    set!(r, p.accel_bridge, "bridge_acceleration", num);
     set!(r, p.accel_first_layer, "initial_layer_acceleration", num);
     set!(r, p.accel_travel, "travel_acceleration", num);
+    // These may be a percentage: infill of the default, bridges of the outer wall's.
+    if let Some(v) = r.accel("sparse_infill_acceleration", base) {
+        p.accel_infill = v;
+    }
+    if let Some(v) = r.accel("internal_solid_infill_acceleration", base) {
+        p.accel_solid = v;
+    }
+    let outer = if p.accel_outer > 0.0 { p.accel_outer } else { base };
+    if let Some(v) = r.accel("bridge_acceleration", outer) {
+        p.accel_bridge = v;
+    }
     set!(r, p.bridge_flow, "bridge_flow", num);
     // Support
     let enable = r.flag("enable_support");
@@ -1092,6 +1111,27 @@ mod tests {
         assert!(p.small_area_flow && p.small_area_curve == "0, 0; 5, 0.9; 10, 1", "{}", p.small_area_curve);
         assert_eq!(p.max_flow_change, 60.0);
         assert!(out.notes.iter().any(|n| n.contains("some_future_setting")), "{:?}", out.notes);
+    }
+
+    #[test]
+    fn reads_accelerations_given_as_percentages_and_zeros() {
+        let read = |v: Value| convert(vec![doc(v)]).processes.remove(0);
+        let p = read(json!({
+            "type": "process", "name": "Mine",
+            "default_acceleration": "6000", "outer_wall_acceleration": "5000", "travel_acceleration": "0",
+            "sparse_infill_acceleration": "100%", "internal_solid_infill_acceleration": "80%", "bridge_acceleration": "50%"
+        }));
+        assert_eq!((p.accel_default, p.accel_outer, p.accel_travel), (6000.0, 5000.0, 0.0));
+        assert_eq!((p.accel_infill, p.accel_solid, p.accel_bridge), (6000.0, 4800.0, 2500.0));
+        // Plain numbers stay as they are, and bridges follow the default when the outer wall does.
+        let p = read(json!({
+            "type": "process", "name": "Mine",
+            "default_acceleration": "4000", "outer_wall_acceleration": "0", "sparse_infill_acceleration": "3000", "bridge_acceleration": "50%"
+        }));
+        assert_eq!((p.accel_outer, p.accel_infill, p.accel_bridge), (0.0, 3000.0, 2000.0));
+        // No default there: ours stays.
+        let p = read(json!({"type": "process", "name": "Mine", "default_acceleration": "0", "outer_wall_acceleration": "0"}));
+        assert_eq!(p.accel_default, FdmProcess::default().accel_default);
     }
 
     #[test]
