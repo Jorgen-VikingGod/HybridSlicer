@@ -651,13 +651,13 @@ impl<'a> Writer<'a> {
         let p = &self.job.process;
         let own = |v: f32| if v > 0.0 { v } else { p.accel_default };
         let mut a = match f {
-            Feature::OuterWall | Feature::OverhangWall => p.accel_outer,
+            Feature::OuterWall | Feature::OverhangWall => own(p.accel_outer),
             Feature::InnerWall | Feature::GapFill => own(p.accel_inner),
             Feature::SparseInfill => own(p.accel_infill),
             Feature::SolidInfill | Feature::BottomSurface => own(p.accel_solid),
             Feature::TopSurface | Feature::Ironing => own(p.accel_top),
             Feature::Bridge => own(p.accel_bridge),
-            Feature::Travel => p.accel_travel,
+            Feature::Travel => own(p.accel_travel),
             _ => p.accel_default,
         };
         if self.layer_index == 0 && p.accel_first_layer > 0.0 && f != Feature::Travel {

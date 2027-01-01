@@ -1047,6 +1047,22 @@ fn accelerations_follow_the_kind_of_line_and_the_first_layer() {
 }
 
 #[test]
+fn a_zero_acceleration_uses_the_default_one() {
+    let mut j = job(centered(make_box(Vec3::new(20.0, 20.0, 6.0))), FdmProcess::default());
+    j.printer.start_gcode = "G28".into();
+    j.printer.end_gcode = String::new();
+    j.printer.max_accel = 20000.0;
+    j.printer.firmware = Firmware::Marlin;
+    j.process.accel_default = 3210.0;
+    j.process.accel_outer = 0.0;
+    j.process.accel_travel = 0.0;
+    j.process.accel_first_layer = 0.0;
+    let g = slice(&j, &Progress::default()).unwrap().gcode;
+    assert!(g.contains("M204 S3210"));
+    assert!(!g.contains("M204 S100\n"), "zero must not become the slowest acceleration");
+}
+
+#[test]
 fn each_kind_of_line_has_its_own_flow_ratio() {
     let mut j = job(centered(make_box(Vec3::new(20.0, 20.0, 6.0))), FdmProcess::default());
     let base = slice(&j, &Progress::default()).unwrap();

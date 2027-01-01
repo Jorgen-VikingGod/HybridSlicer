@@ -1106,10 +1106,10 @@ fn fdm_tab(ui: &mut egui::Ui, r: &mut Rows, tab: usize, p: &mut FdmProcess, b: &
             r.num(ui, "Ironing speed", "", &mut p.ironing_speed, b.ironing_speed, 1.0..=300.0, "mm/s", 0, true);
             r.num(ui, "Travel", "How fast the head moves without printing.", &mut p.speed_travel, b.speed_travel, 1.0..=1500.0, "mm/s", 0, false);
             group(ui, r, "ACCELERATION");
-            r.num(ui, "Outer wall acceleration", "", &mut p.accel_outer, b.accel_outer, 100.0..=30000.0, "mm/s²", 0, true);
-            r.num(ui, "Default acceleration", "", &mut p.accel_default, b.accel_default, 100.0..=30000.0, "mm/s²", 0, true);
-            r.num(ui, "Travel acceleration", "", &mut p.accel_travel, b.accel_travel, 100.0..=30000.0, "mm/s²", 0, true);
             let same = "Zero uses the default acceleration.";
+            r.num(ui, "Outer wall acceleration", same, &mut p.accel_outer, b.accel_outer, 0.0..=30000.0, "mm/s²", 0, true);
+            r.num(ui, "Default acceleration", "", &mut p.accel_default, b.accel_default, 100.0..=30000.0, "mm/s²", 0, true);
+            r.num(ui, "Travel acceleration", same, &mut p.accel_travel, b.accel_travel, 0.0..=30000.0, "mm/s²", 0, true);
             r.num(ui, "Inner wall acceleration", same, &mut p.accel_inner, b.accel_inner, 0.0..=30000.0, "mm/s²", 0, true);
             r.num(ui, "Sparse infill acceleration", same, &mut p.accel_infill, b.accel_infill, 0.0..=30000.0, "mm/s²", 0, true);
             r.num(ui, "Solid infill acceleration", same, &mut p.accel_solid, b.accel_solid, 0.0..=30000.0, "mm/s²", 0, true);
